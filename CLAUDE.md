@@ -15,12 +15,15 @@ Shared baseline (applies first):
   `pad-ler-pco-desc`'s extract step (copies of Strategus's own minCellCount-suppressed
   output) and shipped in the PRCC export archive. Required artifacts are listed in
   `R/report_dispatch.R` (it stops with the missing names if any are absent).
-- Content (first run = low-hanging phenotypes): Table 1 by LER type (all / open incl.
-  suprainguinal / endovascular only / hybrid / unspecified modality), Table 2 and
-  Tables S1-S2 (30/90/365-day outcomes), Limitations. Deferred outcomes are NOT reported:
+- Content (first run = low-hanging phenotypes): Table 1 cohort flow, Table 2 baseline by LER type (all / open incl.
+  suprainguinal / endovascular only / hybrid / unspecified modality), Table 3 (30-day outcomes), Table 4 (deaths
+  without the outcome), Supplemental S1 (CDM source + data queried + study period), S2-S5 (90/365-day outcomes and
+  deaths without the outcome), Limitations. The text adapts to the export: exact first/last index dates, eligibility
+  flow and competing-mortality tables appear only if the export carries `agg_index_dates.csv`, `agg_cohort_attrition.csv`
+  and the composite outcomes (older exports fall back to calendar years and the old follow-up wording). Deferred outcomes are NOT reported:
   CV mortality, wound healing, functional-status decline, return to work, non-home
   discharge, related/unrelated readmission.
-- Table 1 comorbidity/medication rows are the most prevalent groups in the all-LER cohort,
+- Table 2 comorbidity/medication rows are the most prevalent groups in the all-LER cohort,
   not a curated clinical list. Curate before manuscript use.
 - Never present a render from the synthetic CDM as a result; `GenerateReport.R` prints a
   synthetic banner and the .docx carries one.

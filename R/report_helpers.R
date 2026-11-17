@@ -236,25 +236,68 @@ build_table1_by_ler_type <- function(binary, continuous, covariate_ref, target_s
   tb
 }
 
+# Composite "<outcome> or death" cohorts (ids >= this) exist only to count deaths without the outcome; they are
+# never shown as outcomes.
+COMPOSITE_ID_FLOOR <- 9100340
+MORTALITY_OUTCOME_ID <- 9100310
+
 # Incidence table for one time-at-risk window: rows = outcomes, columns = LER types.
-# Cell = "events/at-risk (pct)"; events censored by Strategus (-5 sentinel) show "<5/N".
-build_incidence_table <- function(ci_summary, outcome_def, cohort_names, target_ids, tar_id) {
+#   value = "outcome":       cell = "events / at-risk (pct)"; events censored by Strategus (-5 sentinel) show "<5 / N".
+#   value = "died_without":  cell = patients who died in the window WITHOUT the outcome, = persons with
+#                            (outcome OR death) minus persons with the outcome, on the same at-risk population
+#                            (the composite shares the outcome's clean window). Death itself has no row.
+# @param outcome_def The FULL outcome definition table, composites included.
+build_incidence_table <- function(ci_summary, outcome_def, cohort_names, target_ids, tar_id, value = c("outcome", "died_without")) {
+  value <- match.arg(value)
   s <- ci_summary[ci_summary$TAR_ID == tar_id & ci_summary$TARGET_COHORT_DEFINITION_ID %in% target_ids, ]
   lab <- stats::setNames(short_target_name(cohort_names$cohort_name), cohort_names$cohort_definition_id)
   od  <- outcome_def[!duplicated(outcome_def$outcome_id), ]
-  out <- data.frame(Outcome = short_outcome_name(od$outcome_name), stringsAsFactors = FALSE)
+  base <- od[od$outcome_cohort_definition_id < COMPOSITE_ID_FLOOR, ]
+  if (value == "died_without") base <- base[base$outcome_cohort_definition_id != MORTALITY_OUTCOME_ID, ]
+  num <- function(x) suppressWarnings(as.numeric(x))
+  row_for <- function(t, oid) { r <- s[s$TARGET_COHORT_DEFINITION_ID == t & s$OUTCOME_ID == oid, ]; if (nrow(r)) r[1, ] else NULL }
+  out <- data.frame(Outcome = short_outcome_name(base$outcome_name), stringsAsFactors = FALSE)
   for (t in target_ids) {
-    cells <- vapply(seq_len(nrow(od)), function(i) {
-      r <- s[s$TARGET_COHORT_DEFINITION_ID == t & s$OUTCOME_ID == od$outcome_id[i], ]
-      if (nrow(r) == 0L) return("NA")
-      n_ev <- suppressWarnings(as.numeric(r$PERSON_OUTCOMES[1])); n_risk <- suppressWarnings(as.numeric(r$PERSONS_AT_RISK[1]))
+    cells <- vapply(seq_len(nrow(base)), function(i) {
+      r <- row_for(t, base$outcome_id[i]); if (is.null(r)) return("NA")
+      n_ev <- num(r$PERSON_OUTCOMES); n_risk <- num(r$PERSONS_AT_RISK)
       if (is.na(n_ev) || is.na(n_risk) || n_risk <= 0) return("NA")
-      if (n_ev < 0) return(sprintf("<%d / %s", SMALL_CELL_THRESHOLD, suppress_display(n_risk)))
-      sprintf("%s / %s (%.1f%%)", suppress_display(n_ev), suppress_display(n_risk), 100 * n_ev / n_risk)
+      if (value == "outcome") {
+        if (n_ev < 0) return(sprintf("<%d / %s", SMALL_CELL_THRESHOLD, suppress_display(n_risk)))
+        return(sprintf("%s / %s (%.1f%%)", suppress_display(n_ev), suppress_display(n_risk), 100 * n_ev / n_risk))
+      }
+      comp_oid <- od$outcome_id[od$outcome_cohort_definition_id == base$outcome_cohort_definition_id[i] + 30]
+      if (length(comp_oid) == 0L) return("NA")
+      rc <- row_for(t, comp_oid[1]); if (is.null(rc)) return("NA")
+      n_c <- num(rc$PERSON_OUTCOMES)
+      if (is.na(n_c)) return("NA")
+      if (n_c < 0) return(sprintf("<%d / %s", SMALL_CELL_THRESHOLD, suppress_display(n_risk)))   # composite itself suppressed
+      if (n_ev < 0) return("n/a (outcome count suppressed)")                                   # cannot difference a suppressed count
+      d <- n_c - n_ev
+      if (d > 0 && d < SMALL_CELL_THRESHOLD) return(sprintf("<%d / %s", SMALL_CELL_THRESHOLD, suppress_display(n_risk)))
+      sprintf("%s / %s (%.1f%%)", suppress_display(d), suppress_display(n_risk), 100 * d / n_risk)
     }, character(1))
     out[[paste0(lab[as.character(t)])]] <- cells
   }
   out
+}
+
+# Eligibility flow for the all-LER cohort from Strategus's cohort attrition (person counts, mode_id 1).
+# Rows: qualifying first LER, then one per inclusion rule, with the number remaining and excluded at each step.
+build_flow_table <- function(attrition, inclusion, cohort_id) {
+  a <- attrition[attrition$cohort_definition_id == cohort_id & attrition$mode_id == 1, ]
+  if (nrow(a) == 0L) return(NULL)
+  a <- a[order(a$rule_sequence), ]
+  inc <- inclusion[inclusion$cohort_definition_id == cohort_id, ]
+  step <- vapply(seq_len(nrow(a)), function(i) {
+    if (a$rule_sequence[i] < 0) "First lower extremity revascularization with >= 365 days of prior observation"
+    else inc$name[match(a$rule_sequence[i], inc$rule_sequence)]
+  }, character(1))
+  n <- suppressWarnings(as.numeric(a$person_count))
+  excl <- c(NA, -diff(n))
+  data.frame(Step = step, `Patients remaining` = suppress_display(n),
+             `Excluded at this step` = ifelse(is.na(excl), "-", suppress_display(excl)),
+             stringsAsFactors = FALSE, check.names = FALSE)
 }
 
 # -- Supplemental Table S1: CDM source metadata and data queried ----------------------------
@@ -350,19 +393,33 @@ derive_index_years <- function(binary, covariate_ref, target_settings, cohort_co
        n_reported = sum(b$sum_value[ok]), last_year_n = sum(b$sum_value[ok][yr[ok] == max(yr[ok])]))
 }
 
-#' One sentence stating the study period, shared by Methods and Supplemental Table S1.
-describe_study_period <- function(idx, data_through) {
+#' Sentences stating the study period and follow-up handling, shared by Methods and Supplemental Table S1.
+#' @param idx derive_index_years() result (calendar-year fallback) or NULL.
+#' @param data_through CDM latest observation period end.
+#' @param dates One-row data.frame from agg_index_dates.csv for the all-LER cohort (exact first/last index date) or NULL.
+#' @param fu_required TRUE if the export's cohort carries the 365-day follow-up-or-death eligibility rule.
+#' @param n_excluded Patients excluded by that rule (NA if unknown).
+describe_study_period <- function(idx, data_through, dates = NULL, fu_required = FALSE, n_excluded = NA) {
   through <- if (!is.null(data_through) && !is.na(data_through) && nzchar(data_through)) data_through else NA_character_
+  have_dates <- !is.null(dates) && nrow(dates) > 0L && !is.na(dates$first_index_date[1]) && nzchar(as.character(dates$first_index_date[1]))
   yrs <- if (is.null(idx)) "an index period that could not be determined from this export" else
     sprintf("calendar years %d to %d%s", idx$first_year, idx$last_year,
             if (isTRUE(idx$complete)) " (these years account for every patient in the cohort)" else
               " (among years with at least 5 patients and 1% of the cohort; rarer years are not reported)")
-  list(
-    index = paste0("No calendar restriction was applied to the index date: every first lower extremity revascularization in the CDM ",
-                   "meeting the eligibility criteria was included. Index procedures occurred in ", yrs, "."),
-    data_through = if (is.na(through)) "Not available" else through,
-    follow_up = if (is.na(through)) "Not available" else
-      sprintf("Outcomes are ascertained from day 1 through day 365 after the index procedure. Because the CDM's observation data end on %s, patients indexed after %s had less than 365 days of possible follow-up (and those indexed after %s less than 90 days, after %s less than 30 days); incidence is not censored for this.",
-              through, format(as.Date(through) - 365, "%Y-%m-%d"), format(as.Date(through) - 90, "%Y-%m-%d"), format(as.Date(through) - 30, "%Y-%m-%d"))
-  )
+  index <- paste0("No calendar restriction was applied to the index date: every first lower extremity revascularization in the CDM ",
+                  "meeting the eligibility criteria was included. ",
+                  if (have_dates) sprintf("The first index procedure included in the analysis was on %s and the last on %s",
+                                          format(as.Date(dates$first_index_date[1]), "%B %d, %Y"), format(as.Date(dates$last_index_date[1]), "%B %d, %Y"))
+                  else paste0("Index procedures occurred in ", yrs),
+                  ".")
+  follow_up <- if (fu_required) {
+    paste0("To avoid loss to follow-up, patients were required to have at least 365 days of observation after the index procedure ",
+           "or to have died within 365 days of it; patients without complete follow-up who were alive at the end of their observation were excluded",
+           if (!is.na(n_excluded)) sprintf(" (n = %s)", suppress_display(n_excluded)) else "",
+           ". Early deaths were retained so that mortality is not understated. Every patient analyzed therefore has complete follow-up through day 365, ",
+           "or died before it, and death is handled as a competing event: for each outcome the report also gives the patients who died without it.")
+  } else if (is.na(through)) "Not available" else
+    sprintf("Outcomes are ascertained from day 1 through day 365 after the index procedure. Because the CDM's observation data end on %s, patients indexed after %s had less than 365 days of possible follow-up (and those indexed after %s less than 90 days, after %s less than 30 days); incidence is not censored for this.",
+            through, format(as.Date(through) - 365, "%Y-%m-%d"), format(as.Date(through) - 90, "%Y-%m-%d"), format(as.Date(through) - 30, "%Y-%m-%d"))
+  list(index = index, data_through = if (is.na(through)) "Not available" else through, follow_up = follow_up)
 }

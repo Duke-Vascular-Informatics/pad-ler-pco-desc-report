@@ -45,6 +45,10 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   ci_summary    <- rd("agg_incidence_summary.csv")
   ci_outcome    <- rd("agg_outcome_def.csv")
   ci_tar        <- rd("agg_tar_def.csv")
+  # Optional (newer exports): eligibility flow, inclusion-rule names, exact first/last index dates.
+  attrition_tbl <- rd("agg_cohort_attrition.csv")
+  inclusion_tbl <- rd("agg_cohort_inclusion.csv")
+  index_dates   <- rd("agg_index_dates.csv")
   # CDM source metadata for Supplemental Table S1. Newer exports carry report_inputs/agg_database_meta_data.csv
   # (organisation-only holder); older ones only have the raw Strategus file next to report_inputs/, whose holder
   # field is reduced in build_cdm_source_table(), so both render safely.
@@ -61,6 +65,11 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   # Prior-history exclusion ("new-onset") is read from the export itself (agg_outcome_def.csv's
   # clean_window), so the text always matches how THESE results were produced - an older export made
   # with clean_window = 0 everywhere is described as "any recorded occurrence", not as new-onset.
+  # "<outcome> or death" composites (ids >= COMPOSITE_ID_FLOOR) exist only to count deaths without the outcome.
+  ci_outcome_all <- ci_outcome
+  ci_outcome     <- ci_outcome_all[ci_outcome_all$outcome_cohort_definition_id < COMPOSITE_ID_FLOOR, ]
+  has_composites <- nrow(ci_outcome_all) > nrow(ci_outcome)
+
   cw <- suppressWarnings(as.numeric(ci_outcome$clean_window))
   names(cw) <- short_outcome_name(ci_outcome$outcome_name)
   new_onset <- any(cw > 0, na.rm = TRUE)
@@ -70,7 +79,19 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
 
   # Study period: derived from the export (no calendar restriction is applied by the analysis).
   data_through <- if (!is.null(cdm_meta) && "max_obs_period_end_date" %in% names(cdm_meta)) as.character(cdm_meta$max_obs_period_end_date[1]) else NA_character_
-  period <- describe_study_period(derive_index_years(t_binary, cov_ref, t_settings, cohort_count, TARGET_IDS[1]), data_through)
+  # Eligibility: does THIS export's all-LER cohort carry the >=365-day follow-up-or-death rule? (older exports do not)
+  fu_rule <- if (!is.null(inclusion_tbl)) inclusion_tbl[inclusion_tbl$cohort_definition_id == TARGET_IDS[1] & grepl("365-day follow-up", inclusion_tbl$name), ] else NULL
+  fu_required <- !is.null(fu_rule) && nrow(fu_rule) > 0L
+  n_fu_excluded <- NA
+  if (fu_required && !is.null(attrition_tbl)) {
+    a <- attrition_tbl[attrition_tbl$cohort_definition_id == TARGET_IDS[1] & attrition_tbl$mode_id == 1, ]
+    a <- a[order(a$rule_sequence), ]
+    k <- match(fu_rule$rule_sequence[1], a$rule_sequence)
+    if (!is.na(k) && k > 1L) n_fu_excluded <- suppressWarnings(as.numeric(a$person_count[k - 1L]) - as.numeric(a$person_count[k]))
+  }
+  idx_dates_all <- if (!is.null(index_dates)) index_dates[index_dates$cohort_id == TARGET_IDS[1], ] else NULL
+  period <- describe_study_period(derive_index_years(t_binary, cov_ref, t_settings, cohort_count, TARGET_IDS[1]), data_through,
+                                  dates = idx_dates_all, fu_required = fu_required, n_excluded = n_fu_excluded)
 
   n_of <- function(id) cohort_count$cohort_subjects[cohort_count$cohort_id == id][1]
   tar_label <- function(id) {
@@ -147,6 +168,13 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
       "No prior-history exclusion is applied to ", paste(tolower(none_names), collapse = ", "),
       ", which are terminal or recurrent by definition. The at-risk denominator therefore differs by outcome and is shown in every cell."))
   }
+  if (has_composites) {
+    doc <- add_doc_paragraph(doc, paste0(
+      "Death is a competing event. For every outcome except death itself, the report also gives the number of patients who died ",
+      "within the window without having had the outcome (patients with the outcome or death, minus patients with the outcome, on the ",
+      "same at-risk population). Patients who neither had the outcome nor died are the remainder; because eligibility required complete ",
+      "follow-up or death, none of them is lost to follow-up within 365 days."))
+  }
   doc <- add_doc_heading(doc, "Statistical Methods", level = 2, heading_env = h)
   doc <- add_doc_paragraph(doc, sprintf(paste(
     "Analysis is descriptive: counts, proportions, and means with standard deviations; no hypothesis testing.",
@@ -155,10 +183,26 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
     "means the true value may be anywhere from zero up to just under 1%% of the group."),
     SMALL_CELL_THRESHOLD, SMALL_CELL_THRESHOLD, SMALL_CELL_THRESHOLD))
 
-  # -- Table 1 ---------------------------------------------------------------------
+  # -- Table 1: cohort flow (newer exports) ----------------------------------------
+  tnum <- 0L
+  next_table <- function() { tnum <<- tnum + 1L; tnum }
+  if (!is.null(attrition_tbl) && !is.null(inclusion_tbl)) {
+    flow <- build_flow_table(attrition_tbl, inclusion_tbl, TARGET_IDS[1])
+    if (!is.null(flow)) {
+      doc <- add_doc_heading(doc, sprintf("Table %d. Cohort Flow", next_table()), level = 1, heading_env = h)
+      doc <- add_doc_caption(doc, "",
+        paste("Eligibility steps for the all-LER cohort, from Strategus's cohort attrition. The final step keeps patients with",
+              "at least 365 days of observation after the index procedure, or who died within 365 days of it. Final cohort sizes by",
+              "index procedure type: ", paste(sprintf("%s %s", short_target_name(cohort_names$cohort_name[match(TARGET_IDS[-1], cohort_names$cohort_definition_id)]),
+                                                     vapply(TARGET_IDS[-1], function(i) suppress_display(n_of(i)), character(1))), collapse = "; "), "."))
+      doc <- flextable::body_add_flextable(doc, build_generic_table(flow, col_widths = c(3.9, 1.3, 1.3)))
+    }
+  }
+
+  # -- Baseline characteristics ------------------------------------------------------
   t1 <- build_table1_by_ler_type(t_binary, t_continuous, cov_ref, t_settings, cohort_count, cohort_names, TARGET_IDS)
   no_meds <- isTRUE(attr(t1, "no_medications"))
-  doc <- add_doc_heading(doc, "Table 1. Baseline Characteristics by Index Procedure Type", level = 1, heading_env = h)
+  doc <- add_doc_heading(doc, sprintf("Table %d. Baseline Characteristics by Index Procedure Type", next_table()), level = 1, heading_env = h)
   doc <- add_doc_caption(doc, "",
     paste("Characteristics on or before the index date (conditions: 365 days prior). Comorbidity",
           "rows are the most prevalent groups in the all-LER cohort, not a curated clinical list.",
@@ -168,20 +212,24 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
             "Medication rows are the most prevalent drug groups, not a curated list."))
   doc <- flextable::body_add_flextable(doc, build_generic_table(t1, col_widths = c(2.4, rep(0.9, ncol(t1) - 1))))
 
-  # -- Table 2 + supplements -------------------------------------------------------
-  add_incidence <- function(doc, end_day, title, caption) {
-    doc <- add_doc_heading(doc, title, level = 1, heading_env = h)
+  # -- Outcome tables ------------------------------------------------------------------
+  add_incidence <- function(doc, end_day, title, caption, value = "outcome", heading_level = 1) {
+    doc <- add_doc_heading(doc, title, level = heading_level, heading_env = h)
     doc <- add_doc_caption(doc, "", caption)
-    ti <- build_incidence_table(ci_summary, ci_outcome, cohort_names, TARGET_IDS, tar_id_for(end_day))
+    ti <- build_incidence_table(ci_summary, ci_outcome_all, cohort_names, TARGET_IDS, tar_id_for(end_day), value = value)
     flextable::body_add_flextable(doc, build_generic_table(ti, col_widths = c(1.9, rep(0.95, ncol(ti) - 1))))
   }
-  doc <- add_incidence(doc, 30, "Table 2. Outcomes Within 30 Days by Index Procedure Type",
-    paste0("Cell = patients with >= 1 event / patients at risk (percent). '<5' = suppressed small count.",
-           if (new_onset) " At-risk N differs by outcome because patients with a prior occurrence of that outcome are excluded." else ""))
-  doc <- add_incidence(doc, 90, "Table S1. Outcomes Within 90 Days by Index Procedure Type",
-    "Same format as Table 2.")
-  doc <- add_incidence(doc, 365, "Table S2. Outcomes Within 365 Days by Index Procedure Type",
-    "Same format as Table 2. Incidence is not censored at death.")
+  out_cap <- paste0("Cell = patients with >= 1 event / patients at risk (percent). '<5' = suppressed small count.",
+                    if (new_onset) " At-risk N differs by outcome because patients with a prior occurrence of that outcome are excluded." else "",
+                    if (fu_required) " Every patient has complete 365-day follow-up or died within it." else "")
+  died_cap <- paste("Patients who died within the window WITHOUT having had the outcome / patients at risk (percent): patients with the outcome or",
+                    "death minus patients with the outcome. Together with the outcome table, the remainder of each at-risk group neither had",
+                    "the outcome nor died. '<5' = suppressed small count; 'n/a' = the outcome count itself is suppressed, so the difference cannot be given.")
+  t_out30 <- next_table()
+  doc <- add_incidence(doc, 30, sprintf("Table %d. Outcomes Within 30 Days by Index Procedure Type", t_out30), out_cap)
+  if (has_composites) {
+    doc <- add_incidence(doc, 30, sprintf("Table %d. Deaths Without the Outcome Within 30 Days", next_table()), died_cap, value = "died_without")
+  }
 
   # -- Limitations -----------------------------------------------------------------
   doc <- add_doc_heading(doc, "Limitations and Interpretation", level = 1, heading_env = h)
@@ -190,6 +238,7 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
     "Outcomes are any recorded occurrence of the condition or event in the window, not new-onset events: no prior-history exclusion was applied in this export, so patients who already had the condition before the index procedure (for example heart failure, depression, chronic pain, impaired ambulation, or a prior myocardial infarction) can be counted from a recurring diagnosis code. Rates for chronic conditions should be read as 'any recorded in the window', not as incidence.",
     "Readmission is any inpatient visit starting on day 1 or later after the index procedure; a visit that is a split or transfer of the index stay (depending on the site's visit rollup) may be counted, so readmission may be overestimated, and it is not cause-specific.",
     "Repeat revascularization does not distinguish planned staged procedures from unplanned reinterventions.",
+    if (fu_required) "Only patients with complete 365-day follow-up, or who died within 365 days, are analyzed: patients lost to follow-up while alive before day 365 are excluded, which can bias results if loss to follow-up is related to the outcome, and the cohort is limited to patients indexed at least one year before the end of the data. Death is reported as a competing event; outcome percentages are proportions of patients at risk, not time-to-event estimates (no Kaplan-Meier or cumulative incidence function accounting for timing was computed)." else
     "Incidence is not censored at death or end of observation, which matters most for the 365-day window.",
     "Open and endovascular classification depends on procedure coding on the index day; patients with only non-specific umbrella codes are reported separately and hybrid procedures staged on different days are classified by the first procedure only.",
     "Only the first LER per patient is analyzed; per-procedure analyses are not reported.",
@@ -206,6 +255,19 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
           "the holder is shown as the organisation only. Release and version fields come from the cdm_source table."))
   s1 <- build_cdm_source_table(cdm_meta, cov_ref, period)
   doc <- flextable::body_add_flextable(doc, build_generic_table(s1, col_widths = c(1.9, 4.6)))
+  s_n <- 1L
+  for (w in c(90, 365)) {
+    s_n <- s_n + 1L
+    doc <- add_incidence(doc, w, sprintf("Supplemental Table S%d. Outcomes Within %d Days by Index Procedure Type", s_n, w),
+                         paste0("Same format as Table ", t_out30, "."), heading_level = 2)
+  }
+  if (has_composites) {
+    for (w in c(90, 365)) {
+      s_n <- s_n + 1L
+      doc <- add_incidence(doc, w, sprintf("Supplemental Table S%d. Deaths Without the Outcome Within %d Days", s_n, w),
+                           died_cap, value = "died_without", heading_level = 2)
+    }
+  }
 
   print(doc, target = report_file)
   report_file
