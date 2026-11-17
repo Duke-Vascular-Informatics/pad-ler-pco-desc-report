@@ -68,6 +68,10 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   acute_names   <- names(cw)[cw > 0 & cw < 3650]
   none_names    <- names(cw)[cw == 0]
 
+  # Study period: derived from the export (no calendar restriction is applied by the analysis).
+  data_through <- if (!is.null(cdm_meta) && "max_obs_period_end_date" %in% names(cdm_meta)) as.character(cdm_meta$max_obs_period_end_date[1]) else NA_character_
+  period <- describe_study_period(derive_index_years(t_binary, cov_ref, t_settings, cohort_count, TARGET_IDS[1]), data_through)
+
   n_of <- function(id) cohort_count$cohort_subjects[cohort_count$cohort_id == id][1]
   tar_label <- function(id) {
     r <- ci_tar[ci_tar$tar_id == id, ][1, ]
@@ -111,6 +115,14 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
 
   # -- Methods --------------------------------------------------------------------
   doc <- add_doc_heading(doc, "Methods", level = 1, heading_env = h)
+  doc <- add_doc_heading(doc, "Data Source and Study Period", level = 2, heading_env = h)
+  doc <- add_doc_paragraph(doc, paste0(
+    "Data were queried from an institutional OMOP Common Data Model",
+    if (!is.null(cdm_meta) && "cdm_version" %in% names(cdm_meta)) paste0(" (CDM version ", cdm_meta$cdm_version[1],
+      if ("vocabulary_version" %in% names(cdm_meta)) paste0("; vocabulary ", cdm_meta$vocabulary_version[1]) else "", ")") else "",
+    " held by ", .cdm_holder_org(if (!is.null(cdm_meta) && "cdm_holder" %in% names(cdm_meta)) cdm_meta$cdm_holder[1] else NA_character_), ". ",
+    period$index, " The CDM's observation data extend through ", period$data_through, ". ", period$follow_up,
+    " Source and CDM release dates and the other tables read are listed in Supplemental Table S1."))
   doc <- add_doc_heading(doc, "Study Population", level = 2, heading_env = h)
   doc <- add_doc_paragraph(doc, paste(
     "The index event was a patient's first open or endovascular lower extremity revascularization, age >= 18 and",
@@ -192,7 +204,7 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   doc <- add_doc_caption(doc, "",
     paste("Source of the data and the OMOP tables this analysis read. The CDM source name and abbreviation are not shown;",
           "the holder is shown as the organisation only. Release and version fields come from the cdm_source table."))
-  s1 <- build_cdm_source_table(cdm_meta, cov_ref)
+  s1 <- build_cdm_source_table(cdm_meta, cov_ref, period)
   doc <- flextable::body_add_flextable(doc, build_generic_table(s1, col_widths = c(1.9, 4.6)))
 
   print(doc, target = report_file)

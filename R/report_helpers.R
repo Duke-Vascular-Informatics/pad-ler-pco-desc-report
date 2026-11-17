@@ -291,7 +291,7 @@ build_incidence_table <- function(ci_summary, outcome_def, cohort_names, target_
 #' Build the two-column S1 table.
 #' @param meta One-row data.frame of CDM source metadata (NULL if unavailable).
 #' @param covariate_ref The export's covariate reference table (used to list the baseline source tables).
-build_cdm_source_table <- function(meta, covariate_ref) {
+build_cdm_source_table <- function(meta, covariate_ref, period = NULL) {
   g <- function(col) {
     if (is.null(meta) || !col %in% names(meta)) return("Not available")
     v <- as.character(meta[[col]][1]); if (is.na(v) || !nzchar(v)) "Not available" else v
@@ -302,12 +302,15 @@ build_cdm_source_table <- function(meta, covariate_ref) {
   } else "Not available"
   data.frame(
     Field = c("CDM holder (organisation)", "Source release date", "CDM release date", "CDM version",
-              "Vocabulary version", "Latest observation period end",
+              "Vocabulary version", "Data available through (latest observation period end)",
+              "Study period (index procedures)", "Follow-up and data cut-off",
               "Cohort entry and eligibility", "Outcome ascertainment", "Baseline characteristics (Table 1)",
               "Vocabulary tables", "Concepts deliberately not queried"),
     Value = c(.cdm_holder_org(if (!is.null(meta) && "cdm_holder" %in% names(meta)) meta$cdm_holder[1] else NA_character_),
               g("source_release_date"), g("cdm_release_date"), g("cdm_version"), g("vocabulary_version"),
               g("max_obs_period_end_date"),
+              if (is.null(period)) "Not available" else period$index,
+              if (is.null(period)) "Not available" else period$follow_up,
               paste("procedure_occurrence (open, suprainguinal and endovascular LER concept sets; index day classification);",
                     "person (age at index); observation_period (>= 365 days prior observation)"),
               paste("condition_occurrence (myocardial infarction, stroke, heart failure, VTE, SSI, wound dehiscence, depression, chronic pain);",
@@ -320,4 +323,46 @@ build_cdm_source_table <- function(meta, covariate_ref) {
                     "concepts under impaired ambulation (gait apraxia, astasia-abasia and similar); 1 observation concept under SSI",
                     "(surgical incision wound of skin, not an infection).")),
     stringsAsFactors = FALSE)
+}
+
+# -- Study period ---------------------------------------------------------------------------
+# The analysis imposes NO calendar restriction on the index date (no study window in the cohort definitions),
+# so the period is a property of the data, derived here from the export:
+#   * index calendar years  - FeatureExtraction "index year" covariates (analysis 6) for the all-LER target;
+#                             Characterization omits a year with fewer than 5 patients or under 1% of the
+#                             cohort, so completeness is checked against the cohort N and stated either way;
+#   * data through         - the CDM's latest observation period end (cdm_source metadata).
+# The exact first/last index DATE is not in the export (month-level series are not produced).
+
+#' @return list(first_year, last_year, complete (do the reported years account for every patient?),
+#'         n_reported, last_year_n) or NULL if the export has no index-year covariates.
+derive_index_years <- function(binary, covariate_ref, target_settings, cohort_count, target_id) {
+  if (is.null(binary) || is.null(covariate_ref) || is.null(target_settings)) return(NULL)
+  ch_id <- target_settings$characterization_target_id[target_settings$target_id == target_id][1]
+  yr_ids <- covariate_ref$covariate_id[covariate_ref$analysis_id == 6]
+  b <- binary[binary$characterization_target_id == ch_id & binary$covariate_id %in% yr_ids, ]
+  if (nrow(b) == 0L) return(NULL)
+  yr <- as.integer(sub("^.*:\\s*", "", covariate_ref$covariate_name[match(b$covariate_id, covariate_ref$covariate_id)]))
+  ok <- !is.na(yr)
+  if (!any(ok)) return(NULL)
+  n_total <- cohort_count$cohort_subjects[cohort_count$cohort_id == target_id][1]
+  list(first_year = min(yr[ok]), last_year = max(yr[ok]), complete = isTRUE(sum(b$sum_value[ok]) == n_total),
+       n_reported = sum(b$sum_value[ok]), last_year_n = sum(b$sum_value[ok][yr[ok] == max(yr[ok])]))
+}
+
+#' One sentence stating the study period, shared by Methods and Supplemental Table S1.
+describe_study_period <- function(idx, data_through) {
+  through <- if (!is.null(data_through) && !is.na(data_through) && nzchar(data_through)) data_through else NA_character_
+  yrs <- if (is.null(idx)) "an index period that could not be determined from this export" else
+    sprintf("calendar years %d to %d%s", idx$first_year, idx$last_year,
+            if (isTRUE(idx$complete)) " (these years account for every patient in the cohort)" else
+              " (among years with at least 5 patients and 1% of the cohort; rarer years are not reported)")
+  list(
+    index = paste0("No calendar restriction was applied to the index date: every first lower extremity revascularization in the CDM ",
+                   "meeting the eligibility criteria was included. Index procedures occurred in ", yrs, "."),
+    data_through = if (is.na(through)) "Not available" else through,
+    follow_up = if (is.na(through)) "Not available" else
+      sprintf("Outcomes are ascertained from day 1 through day 365 after the index procedure. Because the CDM's observation data end on %s, patients indexed after %s had less than 365 days of possible follow-up (and those indexed after %s less than 90 days, after %s less than 30 days); incidence is not censored for this.",
+              through, format(as.Date(through) - 365, "%Y-%m-%d"), format(as.Date(through) - 90, "%Y-%m-%d"), format(as.Date(through) - 30, "%Y-%m-%d"))
+  )
 }
