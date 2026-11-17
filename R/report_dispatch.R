@@ -99,7 +99,17 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   period <- describe_study_period(derive_index_years(t_binary, cov_ref, t_settings, cohort_count, TARGET_IDS[1]), data_through,
                                   dates = idx_dates_all, fu_required = fu_required, n_excluded = n_fu_excluded)
   if (fu_required && exc_available) {
-    period$follow_up <- paste(period$follow_up, "The number of patients excluded, by index procedure type, and their observed follow-up (separating patients still under observation at the data cut-off from those lost before it) are given in Supplemental Tables S2 and S3.", if (!is.null(vasc_fu)) " Using documented visits, loss to follow-up is further split into loss by the system (no documented visit after the index procedure) and loss by the vascular surgery team (visits documented, none with a vascular surgery provider) in Supplemental Table S4." else "")
+    vasc_methods <- ""
+    if (!is.null(vasc_fu)) {
+      has_site <- "vascular_care_site_patterns" %in% names(vasc_fu) && nzchar(unique(vasc_fu$vascular_care_site_patterns)[1])
+      vasc_methods <- if (has_site) paste(
+        " Using documented visits, loss to follow-up is further split into loss by the system (no documented visit after the index procedure) and loss by the vascular surgery team",
+        "(visits documented, none at a vascular surgery clinic or service). A visit is attributed to vascular surgery by its care site, because the provider table of the source CDM is empty:",
+        "the Duke vascular surgery outpatient clinics (Brier Creek, Duke Vascular Specialists Raleigh, DRH Vascular Clinic, Duke Clinic Vascular Surgery) and the inpatient vascular surgery service (IP Vascular Virtual) count;",
+        "vascular laboratory ultrasound sites and interventional radiology sites do not (Supplemental Table S4).") else
+        " Using documented visits, loss to follow-up is further split into loss by the system (no documented visit after the index procedure) and loss by the vascular surgery team (visits documented, none with a vascular surgery provider) in Supplemental Table S4."
+    }
+    period$follow_up <- paste(period$follow_up, "Patient flow, including the patients excluded for incomplete follow-up, is shown in Figure 1. The number of patients excluded, by index procedure type, and their observed follow-up (separating patients still under observation at the data cut-off from those lost before it) are given in Supplemental Tables S2 and S3.", vasc_methods)
   }
 
   n_of <- function(id) cohort_count$cohort_subjects[cohort_count$cohort_id == id][1]
@@ -204,7 +214,7 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
       doc <- add_doc_caption(doc, "",
         paste("CONSORT-style flow of first lower extremity revascularizations (LER). Patients alive with less than 365 days of observation after the index",
               "procedure are excluded; those whose observation ended within the final window before the data cut-off are shown separately from those lost earlier,",
-              "and loss is split into the system (no documented visit) and the vascular surgery team (visits, none with a vascular surgery provider), as in",
+              "and loss is split into the system (no documented visit) and the vascular surgery team (visits documented, none at a vascular surgery clinic or service), as in",
               "Supplemental Tables S2-S4.", sprintf("Counts below %d are suppressed ('<%d'), so the sub-groups of the excluded box may not sum to its total.", SMALL_CELL_THRESHOLD, SMALL_CELL_THRESHOLD)))
       doc <- officer::body_add_img(doc, consort_png, width = 6.3, height = 7.2)
     }
@@ -264,7 +274,7 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
     if (fu_required) "Only patients with complete 365-day follow-up, or who died within 365 days, are analyzed: patients lost to follow-up while alive before day 365 are excluded, which can bias results if loss to follow-up is related to the outcome, and the cohort is limited to patients indexed at least one year before the end of the data. Death is reported as a competing event; outcome percentages are proportions of patients at risk, not time-to-event estimates (no Kaplan-Meier or cumulative incidence function accounting for timing was computed)." else
     "Incidence is not censored at death or end of observation, which matters most for the 365-day window.",
     "Open and endovascular classification depends on procedure coding on the index day; patients with only non-specific umbrella codes are reported separately and hybrid procedures staged on different days are classified by the first procedure only.",
-    if (!is.null(vasc_fu)) "Follow-up by the system and by vascular surgery is judged from documented visits and provider specialty. A visit is attributed to vascular surgery by the name of its care site (and, where recorded, provider specialty), which is a proxy: a vascular clinic visit may be with a non-surgeon, a vascular surgeon seen at a non-vascular site is missed, and visits with neither a care site nor a specialty are reported separately. Care delivered outside the CDM is invisible." else NULL,
+    if (!is.null(vasc_fu)) "Follow-up by the system and by vascular surgery is judged from documented visits and the care site of each visit (the source CDM has no provider data). Attribution to vascular surgery is a proxy: a visit at a vascular clinic may not be with a surgeon, a vascular surgeon seen at another site is missed, vascular-laboratory ultrasound visits are not counted, and visits with no care site are reported separately. Care delivered outside the CDM is invisible, so 'no documented follow-up' does not mean no follow-up." else NULL,
     "Only the first LER per patient is analyzed; per-procedure analyses are not reported.",
     "Outcomes with no usable OMOP coding (wound healing, functional-status decline, return to work), cause-specific mortality, and non-home discharge are not included in this report.")) {
     doc <- add_doc_paragraph(doc, paste0("- ", txt))
