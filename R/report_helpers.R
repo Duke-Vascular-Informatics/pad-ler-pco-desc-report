@@ -284,13 +284,19 @@ build_incidence_table <- function(ci_summary, outcome_def, cohort_names, target_
 
 # Eligibility flow for the all-LER cohort from Strategus's cohort attrition (person counts, mode_id 1).
 # Rows: qualifying first LER, then one per inclusion rule, with the number remaining and excluded at each step.
-build_flow_table <- function(attrition, inclusion, cohort_id) {
+# Label for the first step of the flow ("first LER"), stating the prior-observation rule actually applied.
+first_ler_label <- function(prior_days) {
+  if (is.na(prior_days) || prior_days == 0) "First recorded lower extremity revascularization (no minimum prior observation)"
+  else sprintf("First lower extremity revascularization with >= %d days of prior observation", as.integer(prior_days))
+}
+
+build_flow_table <- function(attrition, inclusion, cohort_id, prior_days = 365) {
   a <- attrition[attrition$cohort_definition_id == cohort_id & attrition$mode_id == 1, ]
   if (nrow(a) == 0L) return(NULL)
   a <- a[order(a$rule_sequence), ]
   inc <- inclusion[inclusion$cohort_definition_id == cohort_id, ]
   step <- vapply(seq_len(nrow(a)), function(i) {
-    if (a$rule_sequence[i] < 0) "First lower extremity revascularization with >= 365 days of prior observation"
+    if (a$rule_sequence[i] < 0) first_ler_label(prior_days)
     else inc$name[match(a$rule_sequence[i], inc$rule_sequence)]
   }, character(1))
   n <- suppressWarnings(as.numeric(a$person_count))
@@ -334,7 +340,7 @@ build_flow_table <- function(attrition, inclusion, cohort_id) {
 #' Build the two-column S1 table.
 #' @param meta One-row data.frame of CDM source metadata (NULL if unavailable).
 #' @param covariate_ref The export's covariate reference table (used to list the baseline source tables).
-build_cdm_source_table <- function(meta, covariate_ref, period = NULL) {
+build_cdm_source_table <- function(meta, covariate_ref, period = NULL, prior_days = 365) {
   g <- function(col) {
     if (is.null(meta) || !col %in% names(meta)) return("Not available")
     v <- as.character(meta[[col]][1]); if (is.na(v) || !nzchar(v)) "Not available" else v
@@ -355,7 +361,7 @@ build_cdm_source_table <- function(meta, covariate_ref, period = NULL) {
               if (is.null(period)) "Not available" else period$index,
               if (is.null(period)) "Not available" else period$follow_up,
               paste("procedure_occurrence (open, suprainguinal and endovascular LER concept sets; index day classification);",
-                    "person (age at index); observation_period (>= 365 days prior observation)"),
+                    if (is.na(prior_days) || prior_days == 0) "person (age at index); observation_period (index must fall inside an observation period; no minimum prior observation)" else sprintf("person (age at index); observation_period (>= %d days prior observation)", as.integer(prior_days))),
               paste("condition_occurrence (myocardial infarction, stroke, heart failure, VTE, SSI, wound dehiscence, depression, chronic pain);",
                     "observation (stroke; impaired ambulation); procedure_occurrence (major and minor amputation, repeat revascularization);",
                     "visit_occurrence (inpatient readmission); death (all-cause mortality)"),
@@ -538,7 +544,7 @@ build_vascular_followup_table <- function(vf, cohort_count, exc_summary, cohort_
 #' < 365 d observation, split into still under observation at the cut-off vs lost, lost split by system / vascular
 #' team) -> analyzed (incl. died within 365 d) -> the four index-type cohorts.
 build_consort_figure <- function(attrition, inclusion, cohort_count, cohort_names, target_ids,
-                                 exc_summary = NULL, vf = NULL, path = tempfile(fileext = ".png")) {
+                                 exc_summary = NULL, vf = NULL, prior_days = 365, path = tempfile(fileext = ".png")) {
   all_id <- target_ids[1]
   a <- attrition[attrition$cohort_definition_id == all_id & attrition$mode_id == 1, ]
   a <- a[order(a$rule_sequence), ]
@@ -592,7 +598,7 @@ build_consort_figure <- function(attrition, inclusion, cohort_count, cohort_name
   # Layout in a 0-100 x 0-100 plane: main column at x = 35, side boxes at x = 78, type row across the bottom.
   box <- function(id, lines, x, y, w, h) data.frame(id = id, label = paste(lines, collapse = "\n"), x = x, y = y, w = w, h = h)
   boxes <- rbind(
-    box("first", c("First lower extremity revascularization", "(>= 365 days prior observation)", nn(n_first)), 35, 94, 40, 10),
+    box("first", c("First lower extremity revascularization", if (is.na(prior_days) || prior_days == 0) "(no minimum prior observation)" else sprintf("(>= %d days prior observation)", as.integer(prior_days)), nn(n_first)), 35, 94, 40, 10),
     box("elig", c("Eligible first LER", nn(n_elig)), 35, 72, 40, 8),
     box("excl", ex_lines, 78, 58, 42, 3 + 2.4 * length(ex_lines)),
     box("anal", an_lines, 35, 44, 40, 10))
@@ -627,4 +633,34 @@ build_consort_figure <- function(attrition, inclusion, cohort_count, cohort_name
     ggplot2::theme_void()
   ggplot2::ggsave(path, p, width = 7.2, height = 8.2, dpi = 200, bg = "white")
   path
+}
+
+#' Supplemental table: prior observation before the index procedure (analyzed patients), by index type. Band 0 = the
+#' index date is the first day of observation (a patient new to the CDM, e.g. presenting and operated on the same day).
+#' Bands come from extract_prior_observation.R (already suppressed upstream, -5 sentinel). The "< 365 days" row is the sum
+#' of the five lower bands and is shown only when none of them is suppressed (otherwise "n/a"), so no suppressed count
+#' can be reconstructed. A band with no row is a true zero.
+PRIOR_OBS_BANDS <- c("0 (index date is the first day of observation)", "1-29", "30-89", "90-179", "180-364", "365 or more")
+prior_obs_lt365 <- function(po, id) {
+  r <- po[po$cohort_id == id & po$band != "365 or more", ]
+  v <- suppressWarnings(as.numeric(r$n_subjects))
+  if (any(v < 0, na.rm = TRUE)) NA_real_ else sum(v, na.rm = TRUE)
+}
+build_prior_observation_table <- function(po, cohort_count, cohort_names, target_ids) {
+  lab <- stats::setNames(short_target_name(cohort_names$cohort_name), cohort_names$cohort_definition_id)
+  n_of <- function(id) .n_or_na(cohort_count$cohort_subjects[cohort_count$cohort_id == id])
+  rows <- c("Analyzed patients (N)", "Days of observation before the index date:",
+            paste0("   ", sub("^0 ", "0 ", PRIOR_OBS_BANDS)), "Less than 365 days (any band above 365 or more excluded)")
+  rows <- c("Analyzed patients (N)", "Days of observation before the index date:",
+            paste0("   ", PRIOR_OBS_BANDS), "Fewer than 365 days of prior observation (sum of the first five bands)")
+  out <- data.frame(Row = rows, stringsAsFactors = FALSE)
+  for (t in target_ids) {
+    an <- n_of(t)
+    cell <- function(b) { r <- po[po$cohort_id == t & po$band == b, ]; if (nrow(r) == 0L) "0" else .cnt_pct(r$n_subjects[1], an) }
+    lt <- prior_obs_lt365(po, t)
+    out[[lab[as.character(t)]]] <- c(if (is.na(an)) "NA" else suppress_display(an), "",
+                                     vapply(PRIOR_OBS_BANDS, cell, character(1)),
+                                     if (is.na(lt)) "n/a" else .cnt_pct(lt, an))
+  }
+  out
 }

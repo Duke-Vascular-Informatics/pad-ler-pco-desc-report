@@ -52,6 +52,7 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   exc_bins      <- rd("agg_excluded_followup_bins.csv")
   exc_summary   <- rd("agg_excluded_followup_summary.csv")
   vasc_fu       <- rd("agg_followup_vascular.csv")
+  prior_obs     <- rd("agg_prior_observation.csv")
   # Older exports named the 'no site/specialty' category after provider specialty only; same row, renamed.
   if (!is.null(vasc_fu)) vasc_fu$category[vasc_fu$category == "visits_specialty_not_recorded"] <- "visits_no_site_or_specialty"
   exc_available <- !is.null(exc_bins) && !is.null(exc_summary) && nrow(exc_summary) > 0L
@@ -112,6 +113,25 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
     period$follow_up <- paste(period$follow_up, "Patient flow, including the patients excluded for incomplete follow-up, is shown in Figure 1. The number of patients excluded, by index procedure type, and their observed follow-up (separating patients still under observation at the data cut-off from those lost before it) are given in Supplemental Tables S2 and S3.", vasc_methods)
   }
 
+  # Minimum prior observation required at index: recorded in _report_config.yaml by newer exports; older ones used 365.
+  prior_days <- suppressWarnings(as.integer(config$min_prior_observation_days %||% 365L))
+  no_prior_req <- !is.na(prior_days) && prior_days == 0L
+  # Size of the group with little/no prior observation (all-LER), from agg_prior_observation.csv when the export has it.
+  po_sentence <- "The size of this group is not reported in this export."
+  # Supplemental number of the prior-observation table: it is appended last (after S1, S2-S3, S4), so the earlier
+  # hard-coded S-references in the Methods stay valid.
+  s_po <- 1L + (if (exc_available) 2L else 0L) + (if (exc_available && !is.null(vasc_fu)) 1L else 0L) + 1L
+  if (!is.null(prior_obs)) {
+    an_all <- suppressWarnings(as.numeric(cohort_count$cohort_subjects[cohort_count$cohort_id == TARGET_IDS[1]][1]))
+    lt <- prior_obs_lt365(prior_obs, TARGET_IDS[1])
+    b0 <- suppressWarnings(as.numeric(prior_obs$n_subjects[prior_obs$cohort_id == TARGET_IDS[1] & prior_obs$band == PRIOR_OBS_BANDS[1]]))
+    po_sentence <- if (!is.na(lt) && !is.na(an_all) && an_all > 0)
+      sprintf("In this cohort %s of %s analyzed patients (%.1f%%) had fewer than 365 days of observation before the index procedure%s (see Supplemental Table S%d).",
+              format(lt, big.mark = ","), format(an_all, big.mark = ","), 100 * lt / an_all,
+              if (length(b0) == 1L && !is.na(b0) && b0 >= 5) sprintf(", %s of them none (the index date was the first day of observation)", format(b0, big.mark = ",")) else "", s_po)
+    else sprintf("The size of this group is partly suppressed (small cells); see Supplemental Table S%d.", s_po)
+  }
+
   n_of <- function(id) cohort_count$cohort_subjects[cohort_count$cohort_id == id][1]
   tar_label <- function(id) {
     r <- ci_tar[ci_tar$tar_id == id, ][1, ]
@@ -165,8 +185,10 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
     " Source and CDM release dates and the other tables read are listed in Supplemental Table S1."))
   doc <- add_doc_heading(doc, "Study Population", level = 2, heading_env = h)
   doc <- add_doc_paragraph(doc, paste(
-    "The index event was a patient's first open or endovascular lower extremity revascularization, age >= 18 and",
-    "with >= 365 days of prior observation. Open procedures combine the infrainguinal (OLER) and suprainguinal",
+    "The index event was a patient's first recorded open or endovascular lower extremity revascularization, age >= 18",
+    if (no_prior_req) "and with no minimum prior observation, so patients not previously known to the health system who present and are taken to the operating room on the day of presentation are included. 'First' means the first procedure recorded in the data."
+    else sprintf("and with >= %d days of prior observation.", prior_days),
+    "Open procedures combine the infrainguinal (OLER) and suprainguinal",
     "(SUPRA-OLER) concept sets; endovascular procedures use the ELER concept set (all [DVI] ATLAS concept sets).",
     "Patients were classified by the procedure codes on the index day as open, endovascular only, or hybrid (both",
     "open-specific and endovascular-specific codes). Three SNOMED umbrella codes (lower limb, foot and toe",
@@ -208,7 +230,7 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   # -- Figure 1: CONSORT-style patient flow (needs the follow-up eligibility rule in the export) ----
   if (!is.null(attrition_tbl) && !is.null(inclusion_tbl)) {
     consort_png <- build_consort_figure(attrition_tbl, inclusion_tbl, cohort_count, cohort_names, TARGET_IDS,
-                                        exc_summary = if (exc_available) exc_summary else NULL, vf = vasc_fu)
+                                        exc_summary = if (exc_available) exc_summary else NULL, vf = vasc_fu, prior_days = prior_days)
     if (!is.null(consort_png)) {
       doc <- add_doc_heading(doc, "Figure 1. Patient Flow", level = 1, heading_env = h)
       doc <- add_doc_caption(doc, "",
@@ -220,7 +242,7 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
     }
   }
   if (!is.null(attrition_tbl) && !is.null(inclusion_tbl)) {
-    flow <- build_flow_table(attrition_tbl, inclusion_tbl, TARGET_IDS[1])
+    flow <- build_flow_table(attrition_tbl, inclusion_tbl, TARGET_IDS[1], prior_days)
     if (!is.null(flow)) {
       doc <- add_doc_heading(doc, sprintf("Table %d. Cohort Flow", next_table()), level = 1, heading_env = h)
       doc <- add_doc_caption(doc, "",
@@ -237,7 +259,9 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   no_meds <- isTRUE(attr(t1, "no_medications"))
   doc <- add_doc_heading(doc, sprintf("Table %d. Baseline Characteristics by Index Procedure Type", next_table()), level = 1, heading_env = h)
   doc <- add_doc_caption(doc, "",
-    paste("Characteristics on or before the index date (conditions: 365 days prior). Comorbidity",
+    paste("Characteristics on or before the index date (conditions: 365 days prior).",
+          if (no_prior_req) "Patients with little or no prior observation have little or no recorded history, so baseline conditions and medications are underestimated for them." else "",
+          "Comorbidity",
           "rows are the most prevalent groups in the all-LER cohort, not a curated clinical list.",
           "n/r = not reported (count <5 or prevalence <1% in that group).",
           if (no_meds) paste("No medication rows are shown: this export contains no drug-era covariates, so medication use could not",
@@ -275,6 +299,7 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
     "Incidence is not censored at death or end of observation, which matters most for the 365-day window.",
     "Open and endovascular classification depends on procedure coding on the index day; patients with only non-specific umbrella codes are reported separately and hybrid procedures staged on different days are classified by the first procedure only.",
     if (!is.null(vasc_fu)) "Follow-up by the system and by vascular surgery is judged from documented visits and the care site of each visit (the source CDM has no provider data). Attribution to vascular surgery is a proxy: a visit at a vascular clinic may not be with a surgeon, a vascular surgeon seen at another site is missed, vascular-laboratory ultrasound visits are not counted, and visits with no care site are reported separately. Care delivered outside the CDM is invisible, so 'no documented follow-up' does not mean no follow-up." else NULL,
+    if (no_prior_req) paste("No minimum prior observation was required, to include patients new to the system who present and go to the operating room the same day. For these patients baseline comorbidities are under-recorded, prior-history exclusion for new-onset outcomes cannot work (an earlier occurrence elsewhere is invisible, so a pre-existing condition can be counted as a new event), and 'first' revascularization means first recorded, so a procedure done elsewhere earlier is not seen. ", po_sentence) else NULL,
     "Only the first LER per patient is analyzed; per-procedure analyses are not reported.",
     "Outcomes with no usable OMOP coding (wound healing, functional-status decline, return to work), cause-specific mortality, and non-home discharge are not included in this report.")) {
     doc <- add_doc_paragraph(doc, paste0("- ", txt))
@@ -287,7 +312,7 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   doc <- add_doc_caption(doc, "",
     paste("Source of the data and the OMOP tables this analysis read. The CDM source name and abbreviation are not shown;",
           "the holder is shown as the organisation only. Release and version fields come from the cdm_source table."))
-  s1 <- build_cdm_source_table(cdm_meta, cov_ref, period)
+  s1 <- build_cdm_source_table(cdm_meta, cov_ref, period, prior_days)
   doc <- flextable::body_add_flextable(doc, build_generic_table(s1, col_widths = c(1.9, 4.6)))
   s_n <- 1L
   if (exc_available) {
@@ -335,6 +360,19 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
     doc <- flextable::body_add_flextable(doc, build_generic_table(
       vt <- build_vascular_followup_table(vasc_fu, cohort_count, exc_summary, cohort_names, TARGET_IDS),
       col_widths = c(2.9, rep(0.72, ncol(vt) - 1))))
+  }
+  if (!is.null(prior_obs)) {
+    s_n <- s_n + 1L
+    doc <- add_doc_heading(doc, sprintf("Supplemental Table S%d. Observation Before the Index Procedure", s_n), level = 2, heading_env = h)
+    doc <- add_doc_caption(doc, "",
+      paste0("Analyzed patients by days between the start of the observation period containing the index procedure and the index date. No minimum prior observation ",
+             "was required, so patients new to the data source (for example presenting and taken to the operating room on the same day) are included; ",
+             "'0' means the index date was the first day of observation. Prior observation is a proxy for being known to the health system: a patient can be observed ",
+             "without encounters, and care before the observation period is invisible. For patients in the lower bands, baseline history is under-recorded. ",
+             "A band shows '0' when no patient fell in it; '<5' = suppressed small count, and a second band is suppressed when exactly one is, so it cannot be recovered."))
+    doc <- flextable::body_add_flextable(doc, build_generic_table(
+      po_t <- build_prior_observation_table(prior_obs, cohort_count, cohort_names, TARGET_IDS),
+      col_widths = c(2.9, rep(0.72, ncol(po_t) - 1))))
   }
   for (w in c(90, 365)) {
     s_n <- s_n + 1L
