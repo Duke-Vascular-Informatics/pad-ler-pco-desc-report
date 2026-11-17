@@ -112,14 +112,17 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   doc <- add_doc_heading(doc, "Statistical Methods", level = 2, heading_env = h)
   doc <- add_doc_paragraph(doc, sprintf(paste(
     "Analysis is descriptive: counts, proportions, and means with standard deviations; no hypothesis testing.",
-    "Counts below %d are suppressed. For baseline covariates, a value shown as '<%d' is absent because it fell below",
-    "the suppression threshold, so it may be zero."), SMALL_CELL_THRESHOLD, SMALL_CELL_THRESHOLD))
+    "Outcome counts below %d are suppressed ('<%d'). Baseline-characteristic rows are reported only when the count is at",
+    "least %d and the prevalence in that group is at least 1%%; otherwise the cell shows 'n/r' (not reported), which",
+    "means the true value may be anywhere from zero up to just under 1%% of the group."),
+    SMALL_CELL_THRESHOLD, SMALL_CELL_THRESHOLD, SMALL_CELL_THRESHOLD))
 
   # -- Table 1 ---------------------------------------------------------------------
   doc <- add_doc_heading(doc, "Table 1. Baseline Characteristics by Index Procedure Type", level = 1, heading_env = h)
   doc <- add_doc_caption(doc, "",
     paste("Characteristics on or before the index date (conditions and drugs: 365 days prior). Comorbidity and",
-          "medication rows are the most prevalent groups in the all-LER cohort, not a curated clinical list."))
+          "medication rows are the most prevalent groups in the all-LER cohort, not a curated clinical list.",
+          "n/r = not reported (count <5 or prevalence <1% in that group)."))
   t1 <- build_table1_by_ler_type(t_binary, t_continuous, cov_ref, t_settings, cohort_count, cohort_names, TARGET_IDS)
   doc <- flextable::body_add_flextable(doc, build_generic_table(t1, col_widths = c(2.4, rep(0.9, ncol(t1) - 1))))
 
@@ -140,6 +143,7 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   # -- Limitations -----------------------------------------------------------------
   doc <- add_doc_heading(doc, "Limitations and Interpretation", level = 1, heading_env = h)
   for (txt in c(
+    "Outcomes are any recorded occurrence of the condition or event in the window, not new-onset events: no prior-history exclusion is applied, so patients who already had the condition before the index procedure (for example heart failure, depression, chronic pain, impaired ambulation, or a prior myocardial infarction) can be counted from a recurring diagnosis code. Rates for chronic conditions should be read as 'any recorded in the window', not as incidence.",
     "Readmission is any inpatient visit starting on day 1 or later after the index procedure; a visit that is a split or transfer of the index stay (depending on the site's visit rollup) may be counted, so readmission may be overestimated, and it is not cause-specific.",
     "Repeat revascularization does not distinguish planned staged procedures from unplanned reinterventions.",
     "Incidence is not censored at death or end of observation, which matters most for the 365-day window.",

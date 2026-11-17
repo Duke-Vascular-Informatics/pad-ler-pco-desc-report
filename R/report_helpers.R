@@ -144,8 +144,10 @@ read_if_exists <- function(path) {
 # Inputs are the report_inputs/agg_*.csv artifacts written by pad-ler-pco-desc's
 # R/extract_report_inputs.R (Strategus's own minCellCount-suppressed output).
 # Suppression conventions: CohortIncidence censors small counts with a -5 sentinel;
-# Characterization simply OMITS covariate rows below minCellCount, so a covariate
-# absent for one cohort is displayed as "<5" (it may be 0 or 1-4; cannot be told apart).
+# Characterization simply OMITS covariate rows that are below minCellCount OR below the spec's
+# minCharacterizationMean (0.01 = prevalence under 1%), so a covariate absent for one cohort is
+# displayed as "n/r" (not reported): it may be 0, 1-4, or any count under 1% of that group. These
+# cannot be told apart, and it must NOT be labelled "<5" (a group of 3,000 can omit a count of 27).
 
 # Short outcome label: drop the "[DVI] PCO " cohort-name prefix.
 short_outcome_name <- function(x) {
@@ -178,7 +180,7 @@ build_table1_by_ler_type <- function(binary, continuous, covariate_ref, target_s
 
   cell <- function(cov_id, tid) {
     r <- binary[binary$covariate_id == cov_id & binary$cohort_id == tid, ]
-    if (nrow(r) == 0L) return(paste0("<", SMALL_CELL_THRESHOLD))
+    if (nrow(r) == 0L) return("n/r")
     fmt_pct(r$sum_value[1], n_by[[as.character(tid)]])
   }
   rows_for <- function(ids) {
@@ -210,7 +212,7 @@ build_table1_by_ler_type <- function(binary, continuous, covariate_ref, target_s
     continuous$cohort_id <- as.numeric(tgt_map[as.character(continuous$characterization_target_id)])
     age_row <- vapply(target_ids, function(t) {
       r <- continuous[continuous$covariate_id == age_ref & continuous$cohort_id == t, ]
-      if (nrow(r) == 0L) paste0("<", SMALL_CELL_THRESHOLD) else
+      if (nrow(r) == 0L) "n/r" else
         sprintf("%.1f (%.1f)", r$average_value[1], r$standard_deviation[1])
     }, character(1))
     out[[length(out) + 1]] <- data.frame(Characteristic = "   Age in years, mean (SD)", t(age_row), stringsAsFactors = FALSE, check.names = FALSE)
