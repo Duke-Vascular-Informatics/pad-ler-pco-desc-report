@@ -1,47 +1,155 @@
 # =============================================================================
 # R/report_dispatch.R
 #
-# Dispatcher stub for this report repo. GenerateReport.R sources this file and
+# Dispatcher for pad-ler-pco-desc's report. GenerateReport.R sources this file and
 # calls generate_report() once it has resolved a results directory and read
-# _report_config.yaml. It exists as its own file — rather than inline in
-# GenerateReport.R — purely so your real report logic has an obvious place to
-# land without touching the generic entry point at all.
+# _report_config.yaml. Reads ONLY report_inputs/agg_*.csv (Strategus's own
+# minCellCount-suppressed output, copied by pad-ler-pco-desc's extract step); never
+# touches a database.
 #
-# TODO [STUDY]: replace the body of generate_report() with calls into your
-# study's own report composition (tables, figures, narrative text). Use
-# omopReportToolkit for any generic figure/table helper before writing a new
-# one in R/report_helpers.R — see that package's README for what already
-# exists. For a worked example of a completed dispatcher, read
-# pad-amp-nhd-prog-report's R/report_extended.R (Duke-Vascular-Informatics
-# org) alongside this stub.
+# CONTENT (first run: low-hanging phenotypes only)
+#   Table 1  Baseline characteristics by LER index type
+#   Table 2  30-day outcomes by LER type;  Table S1/S2: 90-day and 365-day
+#   Limitations
+# DEFERRED outcomes (not in this run): cardiovascular mortality, wound healing,
+# functional-status decline, return to work, non-home discharge, related/unrelated
+# readmission split.
 # =============================================================================
 
 library(officer)
 library(flextable)
 library(ggplot2)
-
-# Greyscale figure styling + generic report helpers. Pinned to a commit in
-# renv.lock, not a branch — see that package's README before bumping it.
 library(omopReportToolkit)
 
 source("R/report_helpers.R")
 
+# LER index cohorts, in display order (all, open, endovascular only, hybrid, unspecified).
+TARGET_IDS <- c(9100301, 9100302, 9100303, 9100304, 9100305)
+
 #' Render the manuscript Word report from extracted result artifacts.
 #'
 #' @param output_dir Directory to write the rendered .docx into.
-#' @param model_dirs Named character vector of per-model result directories,
-#'   one per `SCORE_SUBDIRS` entry set in `GenerateReport.R` (e.g.
-#'   `c(my_score = "<results_dir>/my_score")`). Empty (`character(0)`) if the
-#'   study has no per-model split.
-#' @param report_inputs_dir Path to `report_inputs/` (aggregate CSVs +
-#'   `_report_config.yaml`).
-#' @param config Named list returned by `config.R`'s `get_report_config()`.
+#' @param model_dirs Unused (no per-model split); empty character vector.
+#' @param report_inputs_dir Path to `report_inputs/`.
+#' @param config Named list from `get_report_config()`.
 #' @return Path to the rendered `.docx` file.
 generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
-  stop(
-    "TODO [STUDY]: generate_report() is a template stub — implement your ",
-    "study's report composition here. See this repo's README and ",
-    "pad-amp-nhd-prog-report's R/report_extended.R (Duke-Vascular-Informatics ",
-    "org) for a worked example."
-  )
+
+  rd <- function(f) read_if_exists(file.path(report_inputs_dir, f))
+  cohort_count  <- rd("agg_cohort_count.csv")
+  cohort_names  <- rd("agg_cohort_names.csv")
+  cov_ref       <- rd("agg_covariate_ref.csv")
+  t_binary      <- rd("agg_target_covariates.csv")
+  t_continuous  <- rd("agg_target_covariates_continuous.csv")
+  t_settings    <- rd("agg_target_settings.csv")
+  ci_summary    <- rd("agg_incidence_summary.csv")
+  ci_outcome    <- rd("agg_outcome_def.csv")
+  ci_tar        <- rd("agg_tar_def.csv")
+  required <- list(cohort_count = cohort_count, cohort_names = cohort_names, cov_ref = cov_ref,
+                   t_binary = t_binary, t_settings = t_settings, ci_summary = ci_summary,
+                   ci_outcome = ci_outcome, ci_tar = ci_tar)
+  missing <- names(required)[vapply(required, is.null, logical(1))]
+  if (length(missing)) stop("report_inputs/ is missing required artifact(s): ", paste(missing, collapse = ", "))
+
+  n_of <- function(id) cohort_count$cohort_subjects[cohort_count$cohort_id == id][1]
+  tar_label <- function(id) {
+    r <- ci_tar[ci_tar$tar_id == id, ][1, ]
+    sprintf("days %s to %s after the index procedure", r$tar_start_offset, r$tar_end_offset)
+  }
+  tar_id_for <- function(end_day) ci_tar$tar_id[ci_tar$tar_end_offset == end_day][1]
+
+  project_name <- config$project_name %||% "pad-ler-pco-desc"
+  dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
+  report_base <- paste(project_name, "report", format(Sys.Date(), "%Y%m%d"), sep = "_")
+  report_file <- file.path(output_dir, paste0(report_base, ".docx"))
+  i <- 1
+  while (file.exists(report_file)) { i <- i + 1; report_file <- file.path(output_dir, paste0(report_base, "_", i, ".docx")) }
+
+  doc <- officer::read_docx()
+  h <- new.env(); h$any_heading_written <- FALSE
+
+  doc <- officer::body_add_fpar(doc, officer::fpar(make_doc_run(
+    "Perioperative Complications After Lower Extremity Revascularization: Open, Endovascular, and Hybrid Procedures",
+    bold = TRUE, font_size = 14)))
+  doc <- officer::body_add_fpar(doc, officer::fpar(make_doc_run(sprintf("Generated %s", format(Sys.Date(), "%Y-%m-%d")), font_size = 9)))
+  if (!is.null(config$cdm_database_name)) {
+    doc <- officer::body_add_fpar(doc, officer::fpar(make_doc_run(sprintf("CDM: %s", config$cdm_database_name), font_size = 9)))
+    if (grepl("synth", config$cdm_database_name, ignore.case = TRUE)) {
+      doc <- officer::body_add_fpar(doc, officer::fpar(make_doc_run(
+        "Synthetic OMOP CDM - for pipeline validation only; NOT a clinical finding.", bold = TRUE, font_size = 9.5)))
+    }
+  }
+  doc <- officer::body_add_par(doc, "", style = "Normal")
+
+  # -- Executive Summary ----------------------------------------------------------
+  doc <- add_doc_heading(doc, "Executive Summary", level = 1, heading_env = h)
+  doc <- add_doc_paragraph(doc, sprintf(paste0(
+    "This descriptive report characterizes %s adults undergoing a first lower extremity revascularization (LER) ",
+    "and the perioperative and early post-operative complications that follow. By index procedure type, %s were ",
+    "open (infrainguinal or suprainguinal), %s endovascular only, %s hybrid (open and endovascular on the same day), ",
+    "and %s had only non-specific limb-revascularization codes and could not be classified. Outcomes are ",
+    "reported as the number of patients with at least one event within 30, 90, and 365 days."),
+    suppress_display(n_of(TARGET_IDS[1])), suppress_display(n_of(TARGET_IDS[2])), suppress_display(n_of(TARGET_IDS[3])),
+    suppress_display(n_of(TARGET_IDS[4])), suppress_display(n_of(TARGET_IDS[5]))))
+
+  # -- Methods --------------------------------------------------------------------
+  doc <- add_doc_heading(doc, "Methods", level = 1, heading_env = h)
+  doc <- add_doc_heading(doc, "Study Population", level = 2, heading_env = h)
+  doc <- add_doc_paragraph(doc, paste(
+    "The index event was a patient's first open or endovascular lower extremity revascularization, age >= 18 and",
+    "with >= 365 days of prior observation. Open procedures combine the infrainguinal (OLER) and suprainguinal",
+    "(SUPRA-OLER) concept sets; endovascular procedures use the ELER concept set (all [DVI] ATLAS concept sets).",
+    "Patients were classified by the procedure codes on the index day as open, endovascular only, or hybrid (both",
+    "open-specific and endovascular-specific codes). Three SNOMED umbrella codes (lower limb, foot and toe",
+    "revascularization) appear in both the open and endovascular concept sets and were treated as non-specific:",
+    "patients whose index day carried only these codes are reported as 'Unspecified modality'."))
+  doc <- add_doc_heading(doc, "Outcomes", level = 2, heading_env = h)
+  outs <- unique(short_outcome_name(ci_outcome$outcome_name))
+  doc <- add_doc_paragraph(doc, paste0(
+    "Outcomes: ", paste(outs, collapse = "; "), ". Each patient counts once per window (at least one event in ",
+    tar_label(tar_id_for(30)), ", ", tar_label(tar_id_for(90)), ", or ", tar_label(tar_id_for(365)),
+    "). Day 0 (the index procedure) is excluded. Outcome concept sets are the authoritative [DVI] ATLAS definitions."))
+  doc <- add_doc_heading(doc, "Statistical Methods", level = 2, heading_env = h)
+  doc <- add_doc_paragraph(doc, sprintf(paste(
+    "Analysis is descriptive: counts, proportions, and means with standard deviations; no hypothesis testing.",
+    "Counts below %d are suppressed. For baseline covariates, a value shown as '<%d' is absent because it fell below",
+    "the suppression threshold, so it may be zero."), SMALL_CELL_THRESHOLD, SMALL_CELL_THRESHOLD))
+
+  # -- Table 1 ---------------------------------------------------------------------
+  doc <- add_doc_heading(doc, "Table 1. Baseline Characteristics by Index Procedure Type", level = 1, heading_env = h)
+  doc <- add_doc_caption(doc, "",
+    paste("Characteristics on or before the index date (conditions and drugs: 365 days prior). Comorbidity and",
+          "medication rows are the most prevalent groups in the all-LER cohort, not a curated clinical list."))
+  t1 <- build_table1_by_ler_type(t_binary, t_continuous, cov_ref, t_settings, cohort_count, cohort_names, TARGET_IDS)
+  doc <- flextable::body_add_flextable(doc, build_generic_table(t1, col_widths = c(2.4, rep(0.9, ncol(t1) - 1))))
+
+  # -- Table 2 + supplements -------------------------------------------------------
+  add_incidence <- function(doc, end_day, title, caption) {
+    doc <- add_doc_heading(doc, title, level = 1, heading_env = h)
+    doc <- add_doc_caption(doc, "", caption)
+    ti <- build_incidence_table(ci_summary, ci_outcome, cohort_names, TARGET_IDS, tar_id_for(end_day))
+    flextable::body_add_flextable(doc, build_generic_table(ti, col_widths = c(1.9, rep(0.95, ncol(ti) - 1))))
+  }
+  doc <- add_incidence(doc, 30, "Table 2. Outcomes Within 30 Days by Index Procedure Type",
+    "Cell = patients with >= 1 event / patients at risk (percent). '<5' = suppressed small count.")
+  doc <- add_incidence(doc, 90, "Table S1. Outcomes Within 90 Days by Index Procedure Type",
+    "Same format as Table 2.")
+  doc <- add_incidence(doc, 365, "Table S2. Outcomes Within 365 Days by Index Procedure Type",
+    "Same format as Table 2. Incidence is not censored at death.")
+
+  # -- Limitations -----------------------------------------------------------------
+  doc <- add_doc_heading(doc, "Limitations and Interpretation", level = 1, heading_env = h)
+  for (txt in c(
+    "Readmission is any inpatient visit starting on day 1 or later after the index procedure; a visit that is a split or transfer of the index stay (depending on the site's visit rollup) may be counted, so readmission may be overestimated, and it is not cause-specific.",
+    "Repeat revascularization does not distinguish planned staged procedures from unplanned reinterventions.",
+    "Incidence is not censored at death or end of observation, which matters most for the 365-day window.",
+    "Open and endovascular classification depends on procedure coding on the index day; patients with only non-specific umbrella codes are reported separately and hybrid procedures staged on different days are classified by the first procedure only.",
+    "Only the first LER per patient is analyzed; per-procedure analyses are not reported.",
+    "Outcomes with no usable OMOP coding (wound healing, functional-status decline, return to work), cause-specific mortality, and non-home discharge are not included in this report.")) {
+    doc <- add_doc_paragraph(doc, paste0("- ", txt))
+  }
+  # TODO [STUDY]: add a curated references section (use .append_references_section()) once citations are chosen.
+
+  print(doc, target = report_file)
+  report_file
 }
