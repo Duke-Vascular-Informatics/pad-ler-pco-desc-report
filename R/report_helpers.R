@@ -505,13 +505,13 @@ build_vascular_followup_table <- function(vf, cohort_count, exc_summary, cohort_
     .cnt_pct(r$n_subjects[1], denom)
   }
   a_cats <- c(died_within_365d = "Died within 365 days",
-              vascular_surgery_visit = "Alive: vascular surgery visit documented",
-              visits_no_vascular_surgery = "Alive: visits documented, none with vascular surgery  [lost by the vascular team]",
-              visits_specialty_not_recorded = "Alive: visits documented, provider specialty not recorded",
+              vascular_surgery_visit = "Alive: vascular surgery visit documented (care site or provider)",
+              visits_no_vascular_surgery = "Alive: visits documented, none at a vascular surgery site/provider  [lost by the vascular team]",
+              visits_no_site_or_specialty = "Alive: visits documented, no care site or provider specialty recorded",
               no_documented_visit = "Alive: no documented visit after the index procedure  [lost by the system]")
-  l_cats <- c(vascular_surgery_visit = "Vascular surgery visit documented before observation ended",
-              visits_no_vascular_surgery = "Visits documented, none with vascular surgery  [lost by the vascular team]",
-              visits_specialty_not_recorded = "Visits documented, provider specialty not recorded",
+  l_cats <- c(vascular_surgery_visit = "Vascular surgery visit documented before observation ended (care site or provider)",
+              visits_no_vascular_surgery = "Visits documented, none at a vascular surgery site/provider  [lost by the vascular team]",
+              visits_no_site_or_specialty = "Visits documented, no care site or provider specialty recorded",
               no_documented_visit = "No documented visit after the index procedure  [lost by the system]")
   rows <- c("Analyzed patients (N)", unname(a_cats), "Excluded and lost before the data cut-off (N)", unname(l_cats))
   out <- data.frame(Row = rows, stringsAsFactors = FALSE)
@@ -575,7 +575,7 @@ build_consort_figure <- function(attrition, inclusion, cohort_count, cohort_name
                     sprintf("   by the system (no documented visit): %s", vn(v("no_documented_visit"))),
                     sprintf("   by the vascular team (visits, none vascular): %s", vn(v("visits_no_vascular_surgery"))),
                     sprintf("   vascular visit documented: %s", vn(v("vascular_surgery_visit"))),
-                    sprintf("   specialty not recorded: %s", vn(v("visits_specialty_not_recorded"))))
+                    sprintf("   no care site/specialty recorded: %s", vn(v("visits_no_site_or_specialty"))))
     }
   }
 

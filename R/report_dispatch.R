@@ -52,6 +52,8 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   exc_bins      <- rd("agg_excluded_followup_bins.csv")
   exc_summary   <- rd("agg_excluded_followup_summary.csv")
   vasc_fu       <- rd("agg_followup_vascular.csv")
+  # Older exports named the 'no site/specialty' category after provider specialty only; same row, renamed.
+  if (!is.null(vasc_fu)) vasc_fu$category[vasc_fu$category == "visits_specialty_not_recorded"] <- "visits_no_site_or_specialty"
   exc_available <- !is.null(exc_bins) && !is.null(exc_summary) && nrow(exc_summary) > 0L
   # CDM source metadata for Supplemental Table S1. Newer exports carry report_inputs/agg_database_meta_data.csv
   # (organisation-only holder); older ones only have the raw Strategus file next to report_inputs/, whose holder
@@ -262,7 +264,7 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
     if (fu_required) "Only patients with complete 365-day follow-up, or who died within 365 days, are analyzed: patients lost to follow-up while alive before day 365 are excluded, which can bias results if loss to follow-up is related to the outcome, and the cohort is limited to patients indexed at least one year before the end of the data. Death is reported as a competing event; outcome percentages are proportions of patients at risk, not time-to-event estimates (no Kaplan-Meier or cumulative incidence function accounting for timing was computed)." else
     "Incidence is not censored at death or end of observation, which matters most for the 365-day window.",
     "Open and endovascular classification depends on procedure coding on the index day; patients with only non-specific umbrella codes are reported separately and hybrid procedures staged on different days are classified by the first procedure only.",
-    if (!is.null(vasc_fu)) "Follow-up by the system and by vascular surgery is judged from documented visits and provider specialty. Provider specialty coding in the CDM determines how many visits can be attributed to vascular surgery; only the single Medicare Specialty concept for vascular surgery is counted, so vascular follow-up may be undercounted, and visits without a recorded specialty are reported separately. Care delivered outside the CDM is invisible." else NULL,
+    if (!is.null(vasc_fu)) "Follow-up by the system and by vascular surgery is judged from documented visits and provider specialty. A visit is attributed to vascular surgery by the name of its care site (and, where recorded, provider specialty), which is a proxy: a vascular clinic visit may be with a non-surgeon, a vascular surgeon seen at a non-vascular site is missed, and visits with neither a care site nor a specialty are reported separately. Care delivered outside the CDM is invisible." else NULL,
     "Only the first LER per patient is analyzed; per-procedure analyses are not reported.",
     "Outcomes with no usable OMOP coding (wound healing, functional-status decline, return to work), cause-specific mortality, and non-home discharge are not included in this report.")) {
     doc <- add_doc_paragraph(doc, paste0("- ", txt))
@@ -303,13 +305,21 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   if (exc_available && !is.null(vasc_fu)) {
     s_n <- s_n + 1L
     spec_ids <- unique(vasc_fu$vascular_specialty_concept_ids)[1]
+    site_pat <- if ("vascular_care_site_patterns" %in% names(vasc_fu)) unique(vasc_fu$vascular_care_site_patterns)[1] else ""
+    site_exc <- if ("excluded_care_site_patterns" %in% names(vasc_fu)) unique(vasc_fu$excluded_care_site_patterns)[1] else ""
+    uses_site <- !is.na(site_pat) && nzchar(site_pat)
+    fmt_pat <- function(x) paste0("'", gsub(";", "', '", gsub("%", "*", x, fixed = TRUE)), "'")
+    vasc_def <- if (uses_site) paste0("'Vascular surgery' = the visit took place at a care site whose name or source value matches ", fmt_pat(site_pat),
+                                      if (nzchar(site_exc)) paste0(" (excluding names matching ", fmt_pat(site_exc), ", e.g. ultrasound and interventional radiology sites)") else "",
+                                      " (* = any text), or the visit's provider has specialty concept ", spec_ids, " (Medicare Specialty, Vascular Surgery). Care sites are used because the source CDM's provider table is empty (no visit carries a provider), so provider specialty cannot be used. ")
+                else paste0("'Vascular surgery' = the visit's provider has specialty concept ", spec_ids, " (Medicare Specialty, Vascular Surgery); vascular surgeons coded under other specialty concepts are not counted. ")
+    none_def <- if (uses_site) "'No care site or specialty recorded' = visits exist but none has a care site or a provider specialty, so they cannot be classified. " else "'Specialty not recorded' = visits exist but no provider specialty is populated, so they cannot be classified. "
     doc <- add_doc_heading(doc, sprintf("Supplemental Table S%d. Documented Follow-up by the System and by Vascular Surgery", s_n), level = 2, heading_env = h)
     doc <- add_doc_caption(doc, "",
       paste0("Each patient is placed in one category, in this order. 'Documented visit' = a visit record starting after the index date, within 365 days and inside the patient's ",
-             "observation (the index encounter itself is not counted; a visit starting on day 1 or later may still belong to the index stay). 'Vascular surgery' = the visit's ",
-             "provider has specialty concept ", spec_ids, " (Medicare Specialty, Vascular Surgery); vascular surgeons coded under other specialty concepts are not counted. ",
-             "'Lost by the system' = no documented visit at all; 'lost by the vascular team' = visits documented but none with a vascular surgery provider. ",
-             "'Specialty not recorded' = visits exist but no provider specialty is populated, so they cannot be classified. Care outside this CDM is not visible, so ",
+             "observation (the index encounter itself is not counted; a visit starting on day 1 or later may still belong to the index stay). ", vasc_def,
+             "'Lost by the system' = no documented visit at all; 'lost by the vascular team' = visits documented but none at a vascular surgery site or with a vascular surgery provider. ",
+             none_def, "Care outside this CDM is not visible, so ",
              "'no documented visit' means no documented follow-up, not no follow-up. Patients still under observation at the data cut-off are not classified. ",
              "Percentages use the patients in that block as denominator; '<5' = suppressed small count, and a second category is suppressed when exactly one is, so it cannot be recovered."))
     doc <- flextable::body_add_flextable(doc, build_generic_table(
