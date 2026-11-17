@@ -1,3 +1,34 @@
+# pad-ler-pco-desc-report
+
+Word manuscript report for [`pad-ler-pco-desc`](https://github.com/Duke-Vascular-Informatics/pad-ler-pco-desc)
+(perioperative complications after lower extremity revascularization: open, endovascular, hybrid).
+Created from [`omop-report-template`](https://github.com/Duke-Vascular-Informatics/omop-report-template).
+
+**Renders from result artifacts only. No database connection, ever.**
+
+## Run
+
+```bash
+# synthetic dev-container run of the sibling analysis repo (fallback source)
+Rscript GenerateReport.R
+
+# real results: copy the approved PRCC export .zip into export_data/ and re-run
+```
+
+Data source resolution and the synthetic-data banner are described at the top of
+`GenerateReport.R`. The input is the `report_inputs/` folder inside the PRCC export archive
+(or `../pad-ler-pco-desc/output/report_inputs/` for a synthetic run).
+
+## What it renders
+Table 1 (baseline characteristics by LER type), Table 2 + S1/S2 (30/90/365-day outcomes by LER
+type), Limitations. See `CLAUDE.md` for scope and what is deliberately deferred.
+
+## Setup
+Same as the template: create `renv/library/<platform>/` first, then `renv::restore()` and verify
+`.libPaths()[1]`. See the template README below for the full rationale.
+
+---
+
 # omop-report-template
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23213932.svg)](https://doi.org/10.5281/zenodo.23213932)

@@ -1,8 +1,8 @@
 ################################################################################
 # GenerateReport.R — render this study's manuscript report
 #
-# TODO [STUDY]: this whole header is generic template prose — replace
-# "this study" above with your study's name once you've renamed things.
+# Study: pad-ler-pco-desc (perioperative complications after lower extremity
+# revascularization). Pairs with the analysis-core repo ../pad-ler-pco-desc.
 #
 # Renders from result artifacts only. No database connection, no VPN, no
 # credentials — this script must remain runnable on a laptop with nothing but
@@ -54,19 +54,11 @@
 
 if (file.exists("renv/activate.R")) source("renv/activate.R")
 
-# TODO [STUDY]: point this at your sibling analysis-core repo's output/
-# folder (the repo built from strategus-study-template; analysis never lives in a
-# synthea-omop-template -synth repo, which only generates data). Keeping this a plain relative path — not an env
-# var — matches the assumption that the two repos are cloned as siblings
-# inside the same workspace folder.
-ANALYSIS_CORE_OUTPUT_DIR <- file.path("..", "REPLACE_WITH_ANALYSIS_CORE_REPO", "output")
+# Sibling analysis-core repo's output/ (built from strategus-study-template).
+# A plain relative path, not an env var: the two repos are cloned as siblings.
+ANALYSIS_CORE_OUTPUT_DIR <- file.path("..", "pad-ler-pco-desc", "output")
 
-# TODO [STUDY]: if your analysis splits results into per-model/per-score
-# subfolders (e.g. c("iannuzzi", "mfi5", "vqifs") for a multi-score
-# validation), list them here — this both validates a candidate results
-# directory more precisely than "report_inputs/ exists" alone, and gives
-# report_dispatch.R named paths to each one. Leave as character(0) if your
-# study has a single flat results directory with no per-model split.
+# No per-model split in this study.
 SCORE_SUBDIRS <- character(0)
 
 EXPORT_DIR    <- "export_data"

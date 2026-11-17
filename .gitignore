@@ -38,4 +38,8 @@ reports/
 export_data/*
 !export_data/README.md
 
+# Belt and braces: an export archive dropped anywhere else in the repo (repo root, a subfolder) is
+# still ignored. No archive of any kind belongs in this repo.
+*.zip
+
 .DS_Store

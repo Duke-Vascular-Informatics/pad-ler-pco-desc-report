@@ -17,10 +17,9 @@
 # this report describes.
 #
 # Nothing in _report_config.yaml should imply database access: no schema
-# names, no cohort ids, no credentials. TODO [STUDY]: document your study's
-# _report_config.yaml field list here (or link to where the analysis-core
-# repo's extract_report_inputs.R documents it) once you know what the report
-# actually reads.
+# names, no cohort ids, no credentials. _report_config.yaml fields (written by
+# pad-ler-pco-desc's R/extract_report_inputs.R): project_name, cdm_database_name,
+# min_cell_count_applied. The report reads only the first two.
 # =============================================================================
 
 #' Read the report-relevant config fields from an extract's output directory.
