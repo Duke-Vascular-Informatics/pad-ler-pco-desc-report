@@ -15,7 +15,7 @@ Shared baseline (applies first):
   `pad-ler-pco-desc`'s extract step (copies of Strategus's own minCellCount-suppressed
   output) and shipped in the PRCC export archive. Required artifacts are listed in
   `R/report_dispatch.R` (it stops with the missing names if any are absent).
-- Content (first run = low-hanging phenotypes): Table 1 cohort flow, Table 2 baseline by LER type (all / open incl.
+- Content (first run = low-hanging phenotypes): Figure 1 (CONSORT-style patient flow), Table 1 cohort flow, Table 2 baseline by LER type (all / open incl.
   suprainguinal / endovascular only / hybrid / unspecified modality), Table 3 (30-day outcomes), Table 4 (deaths
   without the outcome), Supplemental S1 (CDM source + data queried + study period), S2-S3 (patients excluded for
   incomplete follow-up and their observed follow-up), S4 (documented follow-up by the system vs vascular surgery),

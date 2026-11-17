@@ -193,6 +193,20 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   # -- Table 1: cohort flow (newer exports) ----------------------------------------
   tnum <- 0L
   next_table <- function() { tnum <<- tnum + 1L; tnum }
+  # -- Figure 1: CONSORT-style patient flow (needs the follow-up eligibility rule in the export) ----
+  if (!is.null(attrition_tbl) && !is.null(inclusion_tbl)) {
+    consort_png <- build_consort_figure(attrition_tbl, inclusion_tbl, cohort_count, cohort_names, TARGET_IDS,
+                                        exc_summary = if (exc_available) exc_summary else NULL, vf = vasc_fu)
+    if (!is.null(consort_png)) {
+      doc <- add_doc_heading(doc, "Figure 1. Patient Flow", level = 1, heading_env = h)
+      doc <- add_doc_caption(doc, "",
+        paste("CONSORT-style flow of first lower extremity revascularizations (LER). Patients alive with less than 365 days of observation after the index",
+              "procedure are excluded; those whose observation ended within the final window before the data cut-off are shown separately from those lost earlier,",
+              "and loss is split into the system (no documented visit) and the vascular surgery team (visits, none with a vascular surgery provider), as in",
+              "Supplemental Tables S2-S4.", sprintf("Counts below %d are suppressed ('<%d'), so the sub-groups of the excluded box may not sum to its total.", SMALL_CELL_THRESHOLD, SMALL_CELL_THRESHOLD)))
+      doc <- officer::body_add_img(doc, consort_png, width = 6.3, height = 7.2)
+    }
+  }
   if (!is.null(attrition_tbl) && !is.null(inclusion_tbl)) {
     flow <- build_flow_table(attrition_tbl, inclusion_tbl, TARGET_IDS[1])
     if (!is.null(flow)) {

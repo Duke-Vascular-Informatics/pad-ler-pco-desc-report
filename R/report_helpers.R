@@ -525,3 +525,106 @@ build_vascular_followup_table <- function(vf, cohort_count, exc_summary, cohort_
   }
   out
 }
+
+# -- Figure 1: CONSORT-style patient flow ---------------------------------------------------
+#' Draw the patient-flow (CONSORT-style) diagram and save it as a PNG; returns the path, or NULL when this export
+#' lacks the follow-up eligibility rule (older exports) so the caller can skip the figure.
+#'
+#' Every number comes from the same suppressed aggregate inputs as Table 1 and Supplemental Tables S2-S4; nothing
+#' new is queried. Suppressed cells print as "<5" (suppress_display). A category with no row in
+#' agg_followup_vascular.csv is a true zero.
+#'
+#' Boxes, top to bottom: first LER -> (pre-follow-up rule exclusions) -> eligible first LER -> (excluded: alive with
+#' < 365 d observation, split into still under observation at the cut-off vs lost, lost split by system / vascular
+#' team) -> analyzed (incl. died within 365 d) -> the four index-type cohorts.
+build_consort_figure <- function(attrition, inclusion, cohort_count, cohort_names, target_ids,
+                                 exc_summary = NULL, vf = NULL, path = tempfile(fileext = ".png")) {
+  all_id <- target_ids[1]
+  a <- attrition[attrition$cohort_definition_id == all_id & attrition$mode_id == 1, ]
+  a <- a[order(a$rule_sequence), ]
+  fu_rule <- inclusion[inclusion$cohort_definition_id == all_id & grepl("365-day follow-up", inclusion$name), ]
+  if (nrow(a) == 0L || nrow(fu_rule) == 0L) return(NULL)
+  k <- match(fu_rule$rule_sequence[1], a$rule_sequence)
+  if (is.na(k) || k < 2L) return(NULL)
+  num <- function(x) suppressWarnings(as.numeric(x))
+  n_vec <- num(a$person_count)
+  n_first <- n_vec[1]; n_elig <- n_vec[k - 1L]; n_anal <- n_vec[k]; n_excl <- n_elig - n_anal
+  f <- function(x) if (is.na(x)) "n/a" else suppress_display(x)
+  # "n = 38" for a count, "n <5" for a suppressed one (never "n = <5").
+  nn <- function(x) { s <- f(x); if (startsWith(s, "<")) paste0("n ", s) else paste0("n = ", s) }
+
+  # Exclusions applied before the follow-up rule (e.g. age < 18), one line per rule that removed anyone.
+  pre_lines <- character(0)
+  if (k > 2L) for (i in 2:(k - 1L)) {
+    d <- n_vec[i - 1L] - n_vec[i]
+    nm <- inclusion$name[inclusion$cohort_definition_id == all_id & inclusion$rule_sequence == a$rule_sequence[i]][1]
+    if (!is.na(d) && d > 0) pre_lines <- c(pre_lines, sprintf("%s: n = %s", sub("^Age >= 18$", "Age < 18", nm), f(d)))
+  }
+
+  # Excluded-box lines. Without the S2/S4 inputs the box shows only the total.
+  ex_lines <- c("Excluded for incomplete follow-up", "(alive, < 365 days of observation)", nn(n_excl))
+  if (!is.null(exc_summary) && nrow(exc_summary) > 0L) {
+    g <- function(grp) num(exc_summary$n_subjects[exc_summary$cohort_id == all_id + 60 & exc_summary$group == grp][1])
+    ex_lines <- c(ex_lines, "", sprintf("Still under observation at data cut-off: %s", nn(g("administrative_cutoff"))),
+                  sprintf("Lost before data cut-off: %s", nn(g("lost_to_follow_up"))))
+    if (!is.null(vf)) {
+      v <- function(cat) { r <- vf[vf$cohort_id == all_id & vf$population == "excluded_lost" & vf$category == cat, ]
+                           if (nrow(r) == 0L) "0" else suppress_display(r$n_subjects[1]) }
+      vn <- function(z) if (startsWith(z, "<")) paste0("n ", z) else paste0("n = ", z)
+      ex_lines <- c(ex_lines,
+                    sprintf("   by the system (no documented visit): %s", vn(v("no_documented_visit"))),
+                    sprintf("   by the vascular team (visits, none vascular): %s", vn(v("visits_no_vascular_surgery"))),
+                    sprintf("   vascular visit documented: %s", vn(v("vascular_surgery_visit"))),
+                    sprintf("   specialty not recorded: %s", vn(v("visits_specialty_not_recorded"))))
+    }
+  }
+
+  died <- if (!is.null(vf)) { r <- vf[vf$cohort_id == all_id & vf$population == "analyzed" & vf$category == "died_within_365d", ]
+                              if (nrow(r) == 0L) "0" else suppress_display(r$n_subjects[1]) } else NA_character_
+  an_lines <- c("Analyzed", nn(n_anal),
+                if (!is.na(died)) sprintf("(includes %s who died within 365 days)", sub("^<", "fewer than ", died)) else NULL)
+
+  lab <- stats::setNames(short_target_name(cohort_names$cohort_name), cohort_names$cohort_definition_id)
+  type_ids <- target_ids[-1]
+  type_lines <- lapply(type_ids, function(id)
+    c(lab[[as.character(id)]], nn(num(cohort_count$cohort_subjects[cohort_count$cohort_id == id][1]))))
+
+  # Layout in a 0-100 x 0-100 plane: main column at x = 35, side boxes at x = 78, type row across the bottom.
+  box <- function(id, lines, x, y, w, h) data.frame(id = id, label = paste(lines, collapse = "\n"), x = x, y = y, w = w, h = h)
+  boxes <- rbind(
+    box("first", c("First lower extremity revascularization", "(>= 365 days prior observation)", nn(n_first)), 35, 94, 40, 10),
+    box("elig", c("Eligible first LER", nn(n_elig)), 35, 72, 40, 8),
+    box("excl", ex_lines, 78, 58, 42, 3 + 2.4 * length(ex_lines)),
+    box("anal", an_lines, 35, 44, 40, 10))
+  if (length(pre_lines)) boxes <- rbind(boxes, box("pre", c("Excluded before follow-up rule", pre_lines), 78, 83, 38, 6 + 3.2 * (length(pre_lines) + 1L)))
+  xs <- seq(14, 86, length.out = length(type_ids))
+  for (i in seq_along(type_ids)) boxes <- rbind(boxes, box(paste0("t", i), type_lines[[i]], xs[i], 14, 21, 10))
+  boxes$top <- boxes$y + boxes$h / 2; boxes$bot <- boxes$y - boxes$h / 2
+  b <- function(id) boxes[boxes$id == id, ]
+
+  arrows <- list(c(35, b("first")$bot, 35, b("elig")$top),
+                 c(35, b("elig")$bot, 35, b("anal")$top))
+  # Side-box connectors: a short horizontal arrow off the main column's arrow midpoint.
+  mid1 <- (b("first")$bot + b("elig")$top) / 2; mid2 <- (b("elig")$bot + b("anal")$top) / 2
+  arrows <- c(arrows, list(c(35, mid2, 78 - b("excl")$w / 2, mid2)))
+  if (length(pre_lines)) arrows <- c(arrows, list(c(35, mid1, 78 - b("pre")$w / 2, mid1)))
+  # Analyzed -> a horizontal bus -> each type box.
+  bus_y <- (b("anal")$bot + 14 + 5) / 2
+  arrows <- c(arrows, list(c(35, b("anal")$bot, 35, bus_y)))
+  segs <- data.frame(x = numeric(), y = numeric(), xend = numeric(), yend = numeric())
+  segs <- rbind(segs, data.frame(x = min(xs), y = bus_y, xend = max(xs), yend = bus_y))
+  for (i in seq_along(type_ids)) arrows <- c(arrows, list(c(xs[i], bus_y, xs[i], 14 + 5)))
+  ar <- as.data.frame(do.call(rbind, arrows)); names(ar) <- c("x", "y", "xend", "yend")
+
+  p <- ggplot2::ggplot() +
+    ggplot2::geom_segment(data = segs, ggplot2::aes(x = x, y = y, xend = xend, yend = yend), linewidth = 0.4) +
+    ggplot2::geom_segment(data = ar, ggplot2::aes(x = x, y = y, xend = xend, yend = yend), linewidth = 0.4,
+                          arrow = grid::arrow(length = grid::unit(0.12, "cm"), type = "closed")) +
+    ggplot2::geom_rect(data = boxes, ggplot2::aes(xmin = x - w / 2, xmax = x + w / 2, ymin = y - h / 2, ymax = y + h / 2),
+                       fill = "white", colour = "black", linewidth = 0.4) +
+    ggplot2::geom_text(data = boxes, ggplot2::aes(x = x, y = y, label = label), size = 2.7, lineheight = 1.05) +
+    ggplot2::coord_cartesian(xlim = c(0, 100), ylim = c(4, 102), expand = FALSE) +
+    ggplot2::theme_void()
+  ggplot2::ggsave(path, p, width = 7.2, height = 8.2, dpi = 200, bg = "white")
+  path
+}
