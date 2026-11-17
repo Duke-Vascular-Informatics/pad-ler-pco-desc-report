@@ -51,6 +51,7 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   index_dates   <- rd("agg_index_dates.csv")
   exc_bins      <- rd("agg_excluded_followup_bins.csv")
   exc_summary   <- rd("agg_excluded_followup_summary.csv")
+  vasc_fu       <- rd("agg_followup_vascular.csv")
   exc_available <- !is.null(exc_bins) && !is.null(exc_summary) && nrow(exc_summary) > 0L
   # CDM source metadata for Supplemental Table S1. Newer exports carry report_inputs/agg_database_meta_data.csv
   # (organisation-only holder); older ones only have the raw Strategus file next to report_inputs/, whose holder
@@ -96,7 +97,7 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   period <- describe_study_period(derive_index_years(t_binary, cov_ref, t_settings, cohort_count, TARGET_IDS[1]), data_through,
                                   dates = idx_dates_all, fu_required = fu_required, n_excluded = n_fu_excluded)
   if (fu_required && exc_available) {
-    period$follow_up <- paste(period$follow_up, "The number of patients excluded, by index procedure type, and their observed follow-up (separating patients still under observation at the data cut-off from those lost before it) are given in Supplemental Tables S2 and S3.")
+    period$follow_up <- paste(period$follow_up, "The number of patients excluded, by index procedure type, and their observed follow-up (separating patients still under observation at the data cut-off from those lost before it) are given in Supplemental Tables S2 and S3.", if (!is.null(vasc_fu)) " Using documented visits, loss to follow-up is further split into loss by the system (no documented visit after the index procedure) and loss by the vascular surgery team (visits documented, none with a vascular surgery provider) in Supplemental Table S4." else "")
   }
 
   n_of <- function(id) cohort_count$cohort_subjects[cohort_count$cohort_id == id][1]
@@ -247,6 +248,7 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
     if (fu_required) "Only patients with complete 365-day follow-up, or who died within 365 days, are analyzed: patients lost to follow-up while alive before day 365 are excluded, which can bias results if loss to follow-up is related to the outcome, and the cohort is limited to patients indexed at least one year before the end of the data. Death is reported as a competing event; outcome percentages are proportions of patients at risk, not time-to-event estimates (no Kaplan-Meier or cumulative incidence function accounting for timing was computed)." else
     "Incidence is not censored at death or end of observation, which matters most for the 365-day window.",
     "Open and endovascular classification depends on procedure coding on the index day; patients with only non-specific umbrella codes are reported separately and hybrid procedures staged on different days are classified by the first procedure only.",
+    if (!is.null(vasc_fu)) "Follow-up by the system and by vascular surgery is judged from documented visits and provider specialty. Provider specialty coding in the CDM determines how many visits can be attributed to vascular surgery; only the single Medicare Specialty concept for vascular surgery is counted, so vascular follow-up may be undercounted, and visits without a recorded specialty are reported separately. Care delivered outside the CDM is invisible." else NULL,
     "Only the first LER per patient is analyzed; per-procedure analyses are not reported.",
     "Outcomes with no usable OMOP coding (wound healing, functional-status decline, return to work), cause-specific mortality, and non-home discharge are not included in this report.")) {
     doc <- add_doc_paragraph(doc, paste0("- ", txt))
@@ -283,6 +285,22 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
             "patients (n/r = not reported). Where one interval or subgroup is suppressed, a second is suppressed too so it cannot be recovered. Minimum and maximum are not reported."))
     doc <- flextable::body_add_flextable(doc, build_generic_table(
       build_excluded_followup_table(exc_bins, exc_summary, TARGET_IDS[1]), col_widths = c(2.6, 1.3, 1.3, 1.3)))
+  }
+  if (exc_available && !is.null(vasc_fu)) {
+    s_n <- s_n + 1L
+    spec_ids <- unique(vasc_fu$vascular_specialty_concept_ids)[1]
+    doc <- add_doc_heading(doc, sprintf("Supplemental Table S%d. Documented Follow-up by the System and by Vascular Surgery", s_n), level = 2, heading_env = h)
+    doc <- add_doc_caption(doc, "",
+      paste0("Each patient is placed in one category, in this order. 'Documented visit' = a visit record starting after the index date, within 365 days and inside the patient's ",
+             "observation (the index encounter itself is not counted; a visit starting on day 1 or later may still belong to the index stay). 'Vascular surgery' = the visit's ",
+             "provider has specialty concept ", spec_ids, " (Medicare Specialty, Vascular Surgery); vascular surgeons coded under other specialty concepts are not counted. ",
+             "'Lost by the system' = no documented visit at all; 'lost by the vascular team' = visits documented but none with a vascular surgery provider. ",
+             "'Specialty not recorded' = visits exist but no provider specialty is populated, so they cannot be classified. Care outside this CDM is not visible, so ",
+             "'no documented visit' means no documented follow-up, not no follow-up. Patients still under observation at the data cut-off are not classified. ",
+             "Percentages use the patients in that block as denominator; '<5' = suppressed small count, and a second category is suppressed when exactly one is, so it cannot be recovered."))
+    doc <- flextable::body_add_flextable(doc, build_generic_table(
+      vt <- build_vascular_followup_table(vasc_fu, cohort_count, exc_summary, cohort_names, TARGET_IDS),
+      col_widths = c(2.9, rep(0.72, ncol(vt) - 1))))
   }
   for (w in c(90, 365)) {
     s_n <- s_n + 1L

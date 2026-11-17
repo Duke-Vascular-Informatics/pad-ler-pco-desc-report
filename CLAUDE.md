@@ -18,7 +18,8 @@ Shared baseline (applies first):
 - Content (first run = low-hanging phenotypes): Table 1 cohort flow, Table 2 baseline by LER type (all / open incl.
   suprainguinal / endovascular only / hybrid / unspecified modality), Table 3 (30-day outcomes), Table 4 (deaths
   without the outcome), Supplemental S1 (CDM source + data queried + study period), S2-S3 (patients excluded for
-  incomplete follow-up and their observed follow-up), S4-S7 (90/365-day outcomes and deaths without the outcome), Limitations. The text adapts to the export: exact first/last index dates, eligibility
+  incomplete follow-up and their observed follow-up), S4 (documented follow-up by the system vs vascular surgery),
+  S5-S8 (90/365-day outcomes and deaths without the outcome), Limitations. The text adapts to the export: exact first/last index dates, eligibility
   flow and competing-mortality tables appear only if the export carries `agg_index_dates.csv`, `agg_cohort_attrition.csv`
   and the composite outcomes (older exports fall back to calendar years and the old follow-up wording). Deferred outcomes are NOT reported:
   CV mortality, wound healing, functional-status decline, return to work, non-home

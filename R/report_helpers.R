@@ -490,3 +490,38 @@ build_excluded_followup_table <- function(exc_bins, exc_summary, cohort_id = 910
   for (g in names(groups)) out[[groups[[g]]]] <- one(g)
   out
 }
+
+#' Supplemental table: documented follow-up of the analyzed patients and of the excluded patients who were lost before the
+#' data cut-off, by who documented it. Categories are mutually exclusive (see pad-ler-pco-desc R/extract_vascular_followup.R):
+#' died within 365 days (analyzed only) | vascular surgery visit | visits but none vascular surgery ("lost by the vascular
+#' team") | visits but no provider specialty recorded | no documented visit ("lost by the system").
+build_vascular_followup_table <- function(vf, cohort_count, exc_summary, cohort_names, target_ids) {
+  lab <- stats::setNames(short_target_name(cohort_names$cohort_name), cohort_names$cohort_definition_id)
+  n_of <- function(id) .n_or_na(cohort_count$cohort_subjects[cohort_count$cohort_id == id])
+  lost_n <- function(id) .n_or_na(exc_summary$n_subjects[exc_summary$cohort_id == id + 60 & exc_summary$group == "lost_to_follow_up"])
+  cell <- function(id, pop, cat, denom) {
+    r <- vf[vf$cohort_id == id & vf$population == pop & vf$category == cat, ]
+    if (nrow(r) == 0L) return("0")   # no row = no patient in that category; a true zero is not disclosive, whatever the group total
+    .cnt_pct(r$n_subjects[1], denom)
+  }
+  a_cats <- c(died_within_365d = "Died within 365 days",
+              vascular_surgery_visit = "Alive: vascular surgery visit documented",
+              visits_no_vascular_surgery = "Alive: visits documented, none with vascular surgery  [lost by the vascular team]",
+              visits_specialty_not_recorded = "Alive: visits documented, provider specialty not recorded",
+              no_documented_visit = "Alive: no documented visit after the index procedure  [lost by the system]")
+  l_cats <- c(vascular_surgery_visit = "Vascular surgery visit documented before observation ended",
+              visits_no_vascular_surgery = "Visits documented, none with vascular surgery  [lost by the vascular team]",
+              visits_specialty_not_recorded = "Visits documented, provider specialty not recorded",
+              no_documented_visit = "No documented visit after the index procedure  [lost by the system]")
+  rows <- c("Analyzed patients (N)", unname(a_cats), "Excluded and lost before the data cut-off (N)", unname(l_cats))
+  out <- data.frame(Row = rows, stringsAsFactors = FALSE)
+  for (t in target_ids) {
+    an <- n_of(t); ln <- lost_n(t)
+    out[[lab[as.character(t)]]] <- c(
+      if (is.na(an)) "NA" else suppress_display(an),
+      vapply(names(a_cats), function(k) cell(t, "analyzed", k, an), character(1)),
+      if (is.na(ln)) "NA" else suppress_display(ln),
+      vapply(names(l_cats), function(k) cell(t, "excluded_lost", k, ln), character(1)))
+  }
+  out
+}
