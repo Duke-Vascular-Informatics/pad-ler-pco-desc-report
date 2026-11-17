@@ -51,6 +51,16 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   missing <- names(required)[vapply(required, is.null, logical(1))]
   if (length(missing)) stop("report_inputs/ is missing required artifact(s): ", paste(missing, collapse = ", "))
 
+  # Prior-history exclusion ("new-onset") is read from the export itself (agg_outcome_def.csv's
+  # clean_window), so the text always matches how THESE results were produced - an older export made
+  # with clean_window = 0 everywhere is described as "any recorded occurrence", not as new-onset.
+  cw <- suppressWarnings(as.numeric(ci_outcome$clean_window))
+  names(cw) <- short_outcome_name(ci_outcome$outcome_name)
+  new_onset <- any(cw > 0, na.rm = TRUE)
+  chronic_names <- names(cw)[cw >= 3650]
+  acute_names   <- names(cw)[cw > 0 & cw < 3650]
+  none_names    <- names(cw)[cw == 0]
+
   n_of <- function(id) cohort_count$cohort_subjects[cohort_count$cohort_id == id][1]
   tar_label <- function(id) {
     r <- ci_tar[ci_tar$tar_id == id, ][1, ]
@@ -109,6 +119,15 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
     "Outcomes: ", paste(outs, collapse = "; "), ". Each patient counts once per window (at least one event in ",
     tar_label(tar_id_for(30)), ", ", tar_label(tar_id_for(90)), ", or ", tar_label(tar_id_for(365)),
     "). Day 0 (the index procedure) is excluded. Outcome concept sets are the authoritative [DVI] ATLAS definitions."))
+  if (new_onset) {
+    doc <- add_doc_paragraph(doc, paste0(
+      "Outcomes are new-onset events. A patient with a prior occurrence of the outcome is removed from that outcome's at-risk ",
+      "population: for ", paste(tolower(chronic_names), collapse = ", "), " any recorded history in the available observation period excludes the patient; ",
+      "for ", paste(tolower(acute_names), collapse = ", "), " an occurrence in the prior ", unique(cw[acute_names])[1],
+      " days excludes the patient (a later event after a longer event-free interval counts as new). ",
+      "No prior-history exclusion is applied to ", paste(tolower(none_names), collapse = ", "),
+      ", which are terminal or recurrent by definition. The at-risk denominator therefore differs by outcome and is shown in every cell."))
+  }
   doc <- add_doc_heading(doc, "Statistical Methods", level = 2, heading_env = h)
   doc <- add_doc_paragraph(doc, sprintf(paste(
     "Analysis is descriptive: counts, proportions, and means with standard deviations; no hypothesis testing.",
@@ -134,7 +153,8 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
     flextable::body_add_flextable(doc, build_generic_table(ti, col_widths = c(1.9, rep(0.95, ncol(ti) - 1))))
   }
   doc <- add_incidence(doc, 30, "Table 2. Outcomes Within 30 Days by Index Procedure Type",
-    "Cell = patients with >= 1 event / patients at risk (percent). '<5' = suppressed small count.")
+    paste0("Cell = patients with >= 1 event / patients at risk (percent). '<5' = suppressed small count.",
+           if (new_onset) " At-risk N differs by outcome because patients with a prior occurrence of that outcome are excluded." else ""))
   doc <- add_incidence(doc, 90, "Table S1. Outcomes Within 90 Days by Index Procedure Type",
     "Same format as Table 2.")
   doc <- add_incidence(doc, 365, "Table S2. Outcomes Within 365 Days by Index Procedure Type",
@@ -143,7 +163,8 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   # -- Limitations -----------------------------------------------------------------
   doc <- add_doc_heading(doc, "Limitations and Interpretation", level = 1, heading_env = h)
   for (txt in c(
-    "Outcomes are any recorded occurrence of the condition or event in the window, not new-onset events: no prior-history exclusion is applied, so patients who already had the condition before the index procedure (for example heart failure, depression, chronic pain, impaired ambulation, or a prior myocardial infarction) can be counted from a recurring diagnosis code. Rates for chronic conditions should be read as 'any recorded in the window', not as incidence.",
+    if (new_onset) "New-onset status depends on how much history each patient has: prior history is only seen within the patient's observation period, so a condition diagnosed elsewhere or before observation began can still be counted as new. After a washout, an event that recurs after more than the washout interval is counted as new, and patients excluded for prior history are not described." else
+    "Outcomes are any recorded occurrence of the condition or event in the window, not new-onset events: no prior-history exclusion was applied in this export, so patients who already had the condition before the index procedure (for example heart failure, depression, chronic pain, impaired ambulation, or a prior myocardial infarction) can be counted from a recurring diagnosis code. Rates for chronic conditions should be read as 'any recorded in the window', not as incidence.",
     "Readmission is any inpatient visit starting on day 1 or later after the index procedure; a visit that is a split or transfer of the index stay (depending on the site's visit rollup) may be counted, so readmission may be overestimated, and it is not cause-specific.",
     "Repeat revascularization does not distinguish planned staged procedures from unplanned reinterventions.",
     "Incidence is not censored at death or end of observation, which matters most for the 365-day window.",
