@@ -45,6 +45,13 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   ci_summary    <- rd("agg_incidence_summary.csv")
   ci_outcome    <- rd("agg_outcome_def.csv")
   ci_tar        <- rd("agg_tar_def.csv")
+  # CDM source metadata for Supplemental Table S1. Newer exports carry report_inputs/agg_database_meta_data.csv
+  # (organisation-only holder); older ones only have the raw Strategus file next to report_inputs/, whose holder
+  # field is reduced in build_cdm_source_table(), so both render safely.
+  cdm_meta <- rd("agg_database_meta_data.csv")
+  if (is.null(cdm_meta)) {
+    cdm_meta <- read_if_exists(file.path(dirname(report_inputs_dir), "strategusOutput", "DatabaseMetaData", "database_meta_data.csv"))
+  }
   required <- list(cohort_count = cohort_count, cohort_names = cohort_names, cov_ref = cov_ref,
                    t_binary = t_binary, t_settings = t_settings, ci_summary = ci_summary,
                    ci_outcome = ci_outcome, ci_tar = ci_tar)
@@ -137,12 +144,16 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
     SMALL_CELL_THRESHOLD, SMALL_CELL_THRESHOLD, SMALL_CELL_THRESHOLD))
 
   # -- Table 1 ---------------------------------------------------------------------
+  t1 <- build_table1_by_ler_type(t_binary, t_continuous, cov_ref, t_settings, cohort_count, cohort_names, TARGET_IDS)
+  no_meds <- isTRUE(attr(t1, "no_medications"))
   doc <- add_doc_heading(doc, "Table 1. Baseline Characteristics by Index Procedure Type", level = 1, heading_env = h)
   doc <- add_doc_caption(doc, "",
-    paste("Characteristics on or before the index date (conditions and drugs: 365 days prior). Comorbidity and",
-          "medication rows are the most prevalent groups in the all-LER cohort, not a curated clinical list.",
-          "n/r = not reported (count <5 or prevalence <1% in that group)."))
-  t1 <- build_table1_by_ler_type(t_binary, t_continuous, cov_ref, t_settings, cohort_count, cohort_names, TARGET_IDS)
+    paste("Characteristics on or before the index date (conditions: 365 days prior). Comorbidity",
+          "rows are the most prevalent groups in the all-LER cohort, not a curated clinical list.",
+          "n/r = not reported (count <5 or prevalence <1% in that group).",
+          if (no_meds) paste("No medication rows are shown: this export contains no drug-era covariates, so medication use could not",
+                             "be described (the analysis requested drug-group covariates; the source drug_era table may be empty).") else
+            "Medication rows are the most prevalent drug groups, not a curated list."))
   doc <- flextable::body_add_flextable(doc, build_generic_table(t1, col_widths = c(2.4, rep(0.9, ncol(t1) - 1))))
 
   # -- Table 2 + supplements -------------------------------------------------------
@@ -174,6 +185,15 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
     doc <- add_doc_paragraph(doc, paste0("- ", txt))
   }
   # TODO [STUDY]: add a curated references section (use .append_references_section()) once citations are chosen.
+
+  # -- Supplemental Material --------------------------------------------------------
+  doc <- add_doc_heading(doc, "Supplemental Material", level = 1, heading_env = h)
+  doc <- add_doc_heading(doc, "Supplemental Table S1. CDM Source Metadata and Data Queried", level = 2, heading_env = h)
+  doc <- add_doc_caption(doc, "",
+    paste("Source of the data and the OMOP tables this analysis read. The CDM source name and abbreviation are not shown;",
+          "the holder is shown as the organisation only. Release and version fields come from the cdm_source table."))
+  s1 <- build_cdm_source_table(cdm_meta, cov_ref)
+  doc <- flextable::body_add_flextable(doc, build_generic_table(s1, col_widths = c(1.9, 4.6)))
 
   print(doc, target = report_file)
   report_file

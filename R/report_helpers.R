@@ -222,11 +222,17 @@ build_table1_by_ler_type <- function(binary, continuous, covariate_ref, target_s
   out[[length(out) + 1]] <- rows_for(all_in(5))   # ethnicity
   out[[length(out) + 1]] <- header(sprintf("Comorbidities (condition groups, prior 365 days; top %d by prevalence in all LER)", n_conditions))
   out[[length(out) + 1]] <- rows_for(top_in(210, n_conditions))
-  out[[length(out) + 1]] <- header(sprintf("Medications (drug groups, prior 365 days; top %d by prevalence in all LER)", n_drugs))
-  out[[length(out) + 1]] <- rows_for(top_in(410, n_drugs))
+  # Medications come from drug_era group covariates (analysis 410). An export with none (e.g. a CDM whose
+  # drug_era table has no rows) must say so instead of printing an empty "Medications" heading.
+  drug_ids <- top_in(410, n_drugs)
+  if (length(drug_ids) > 0L) {
+    out[[length(out) + 1]] <- header(sprintf("Medications (drug groups, prior 365 days; top %d by prevalence in all LER)", n_drugs))
+    out[[length(out) + 1]] <- rows_for(drug_ids)
+  }
   tb <- do.call(rbind, Filter(Negate(is.null), out))
   names(tb) <- c("Characteristic", cols)
   rownames(tb) <- NULL
+  attr(tb, "no_medications") <- length(drug_ids) == 0L
   tb
 }
 
@@ -249,4 +255,69 @@ build_incidence_table <- function(ci_summary, outcome_def, cohort_names, target_
     out[[paste0(lab[as.character(t)])]] <- cells
   }
   out
+}
+
+# -- Supplemental Table S1: CDM source metadata and data queried ----------------------------
+# Same idea as pad-amp-nhd-val-report's S1 ("CDM source metadata"): which data source the numbers come from
+# and what was read from it. CDM source NAME and ABBREVIATION are deliberately not shown (they identify the
+# instance) and the holder is reduced to the organisation (the raw field reads "<organisation> - <named
+# steward> - <email>").
+
+# KEEP IN SYNC with .cdm_holder_org() in pad-ler-pco-desc/R/extract_report_inputs.R and reduce_cdm_holder()
+# in duke-prcc-deploy/common/lib/export_content_scan.R. Applied here too, so an export made before the
+# extract-side reduction existed is still safe to render.
+.cdm_holder_org <- function(x) {
+  x <- as.character(x)
+  org <- trimws(sub("\\s+[-\u2013\u2014]\\s+.*$", "", x))
+  out <- vapply(org, function(v) {
+    if (is.na(v)) return(NA_character_)
+    toks <- strsplit(v, "\\s+")[[1]]
+    trimws(paste(toks[!grepl("@", toks, fixed = TRUE)], collapse = " "))
+  }, character(1), USE.NAMES = FALSE)
+  out[is.na(out) | !nzchar(out)] <- "Not recorded"
+  out
+}
+
+# OMOP source table behind each FeatureExtraction covariate analysis id present in the export.
+.COVARIATE_ANALYSIS_TABLES <- c(
+  "1" = "person", "2" = "person", "3" = "person", "4" = "person", "5" = "person",
+  "6" = "procedure_occurrence (index date)", "7" = "procedure_occurrence (index date)",
+  "8" = "observation_period", "9" = "observation_period", "10" = "cohort start/end dates",
+  "210" = "condition_era", "212" = "condition_era", "410" = "drug_era", "412" = "drug_era", "413" = "drug_era",
+  "502" = "procedure_occurrence", "504" = "procedure_occurrence", "602" = "device_exposure", "604" = "device_exposure",
+  "702" = "measurement", "704" = "measurement", "802" = "observation", "804" = "observation",
+  "923" = "visit_occurrence", "925" = "visit_occurrence")
+
+#' Build the two-column S1 table.
+#' @param meta One-row data.frame of CDM source metadata (NULL if unavailable).
+#' @param covariate_ref The export's covariate reference table (used to list the baseline source tables).
+build_cdm_source_table <- function(meta, covariate_ref) {
+  g <- function(col) {
+    if (is.null(meta) || !col %in% names(meta)) return("Not available")
+    v <- as.character(meta[[col]][1]); if (is.na(v) || !nzchar(v)) "Not available" else v
+  }
+  baseline_tables <- if (!is.null(covariate_ref) && "analysis_id" %in% names(covariate_ref)) {
+    t <- unique(.COVARIATE_ANALYSIS_TABLES[as.character(unique(covariate_ref$analysis_id))])
+    paste(sort(unique(t[!is.na(t)])), collapse = ", ")
+  } else "Not available"
+  data.frame(
+    Field = c("CDM holder (organisation)", "Source release date", "CDM release date", "CDM version",
+              "Vocabulary version", "Latest observation period end",
+              "Cohort entry and eligibility", "Outcome ascertainment", "Baseline characteristics (Table 1)",
+              "Vocabulary tables", "Concepts deliberately not queried"),
+    Value = c(.cdm_holder_org(if (!is.null(meta) && "cdm_holder" %in% names(meta)) meta$cdm_holder[1] else NA_character_),
+              g("source_release_date"), g("cdm_release_date"), g("cdm_version"), g("vocabulary_version"),
+              g("max_obs_period_end_date"),
+              paste("procedure_occurrence (open, suprainguinal and endovascular LER concept sets; index day classification);",
+                    "person (age at index); observation_period (>= 365 days prior observation)"),
+              paste("condition_occurrence (myocardial infarction, stroke, heart failure, VTE, SSI, wound dehiscence, depression, chronic pain);",
+                    "observation (stroke; impaired ambulation); procedure_occurrence (major and minor amputation, repeat revascularization);",
+                    "visit_occurrence (inpatient readmission); death (all-cause mortality)"),
+              baseline_tables,
+              "concept, concept_ancestor (descendant expansion), concept_relationship and concept_synonym (cohort diagnostics only)",
+              paste("Outcome concept sets use only the OMOP domains of their anchor concepts. Left out on purpose: 3 HCPCS prosthesis",
+                    "device codes under major amputation (supplies, not amputation procedures); 5 neurological gait-disorder condition",
+                    "concepts under impaired ambulation (gait apraxia, astasia-abasia and similar); 1 observation concept under SSI",
+                    "(surgical incision wound of skin, not an infection).")),
+    stringsAsFactors = FALSE)
 }
