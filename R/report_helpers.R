@@ -558,7 +558,7 @@ build_consort_figure <- function(attrition, inclusion, cohort_count, cohort_name
   if (k > 2L) for (i in 2:(k - 1L)) {
     d <- n_vec[i - 1L] - n_vec[i]
     nm <- inclusion$name[inclusion$cohort_definition_id == all_id & inclusion$rule_sequence == a$rule_sequence[i]][1]
-    if (!is.na(d) && d > 0) pre_lines <- c(pre_lines, sprintf("%s: n = %s", sub("^Age >= 18$", "Age < 18", nm), f(d)))
+    if (!is.na(d) && d > 0) pre_lines <- c(pre_lines, sprintf("%s: n = %s", sub("^Age >= 18", "Age < 18", nm), f(d)))
   }
 
   # Excluded-box lines. Without the S2/S4 inputs the box shows only the total.
