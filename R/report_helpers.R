@@ -423,3 +423,70 @@ describe_study_period <- function(idx, data_through, dates = NULL, fu_required =
             through, format(as.Date(through) - 365, "%Y-%m-%d"), format(as.Date(through) - 90, "%Y-%m-%d"), format(as.Date(through) - 30, "%Y-%m-%d"))
   list(index = index, data_through = if (is.na(through)) "Not available" else through, follow_up = follow_up)
 }
+
+# -- Excluded patients (incomplete follow-up) -------------------------------------------------
+# Inputs: cohort counts (index cohort and its EXCLUDED counterpart, id + 60), and the aggregate follow-up
+# files written by pad-ler-pco-desc's R/extract_excluded_followup.R. All counts are small-cell suppressed
+# upstream (-5 sentinel); this only formats them. Percentages are shown only when both numbers are usable.
+
+.n_or_na <- function(x) { v <- suppressWarnings(as.numeric(x)); if (length(v) == 0L) NA_real_ else v[1] }
+.cnt_pct <- function(n, denom) {
+  n <- .n_or_na(n); denom <- .n_or_na(denom)
+  if (is.na(n)) return("NA")
+  if (n < 0 || (n > 0 && n < SMALL_CELL_THRESHOLD)) return(sprintf("<%d", SMALL_CELL_THRESHOLD))
+  if (is.na(denom) || denom <= 0) return(suppress_display(n))
+  sprintf("%s (%.1f%%)", suppress_display(n), 100 * n / denom)
+}
+
+#' Supplemental table: how many eligible patients were excluded for incomplete follow-up, by index type, and how
+#' many of those were still under observation at the CDM's data cut-off (not really lost) versus lost before it.
+build_excluded_counts_table <- function(cohort_count, exc_summary, cohort_names, target_ids, admin_days) {
+  lab <- stats::setNames(short_target_name(cohort_names$cohort_name), cohort_names$cohort_definition_id)
+  n_of  <- function(id) .n_or_na(cohort_count$cohort_subjects[cohort_count$cohort_id == id])
+  grp_n <- function(id, g) .n_or_na(exc_summary$n_subjects[exc_summary$cohort_id == id + 60 & exc_summary$group == g])
+  rows <- c("Eligible first LER before the follow-up rule",
+            "Analyzed (complete 365-day follow-up, or died within 365 days)",
+            "Excluded: alive, with < 365 days of observation after the index procedure",
+            sprintf("   of whom still under observation at the data cut-off (observation ended within %d days of the CDM's latest observation end)", admin_days),
+            "   of whom lost to follow-up before the data cut-off")
+  out <- data.frame(Row = rows, stringsAsFactors = FALSE)
+  for (t in target_ids) {
+    inc <- n_of(t); exc <- n_of(t + 60)
+    elig <- if (!is.na(inc) && !is.na(exc) && inc >= 0 && exc >= 0) inc + exc else NA_real_
+    out[[lab[as.character(t)]]] <- c(
+      if (is.na(elig)) "n/a" else suppress_display(elig),
+      .cnt_pct(inc, elig),
+      .cnt_pct(exc, elig),
+      .cnt_pct(grp_n(t, "administrative_cutoff"), exc),
+      .cnt_pct(grp_n(t, "lost_to_follow_up"), exc))
+  }
+  out
+}
+
+#' Supplemental table: observed follow-up of the excluded patients (all excluded, still under observation at the data
+#' cut-off, lost before it): counts per follow-up bin and percentiles, for one index cohort (default all LER).
+build_excluded_followup_table <- function(exc_bins, exc_summary, cohort_id = 9100301) {
+  ex_id <- cohort_id + 60
+  groups <- c(all = "All excluded", administrative_cutoff = "Still under observation at the data cut-off", lost_to_follow_up = "Lost before the data cut-off")
+  bin_levels <- c("0-29", "30-89", "90-179", "180-269", "270-364")
+  one <- function(g) {
+    sm <- exc_summary[exc_summary$cohort_id == ex_id & exc_summary$group == g, ]
+    n <- if (nrow(sm)) .n_or_na(sm$n_subjects[1]) else NA_real_
+    bn <- exc_bins[exc_bins$cohort_id == ex_id & exc_bins$group == g, ]
+    # Bin counts exist for ALL excluded only: per-group bins would be recoverable by subtraction from the 'all'
+    # column (see extract_excluded_followup.R), so the two subgroup columns show percentiles but no bins.
+    cnt <- if (g == "all") vapply(bin_levels, function(b) .cnt_pct(bn$n_subjects[bn$follow_up_days_bin == b], n), character(1))
+           else rep("n/r", length(bin_levels))
+    fmt <- function(x) if (is.na(x)) "n/r" else sprintf("%.0f", x)
+    q <- if (nrow(sm) && !is.na(sm$median_days[1]))
+      c(sprintf("%s (%s to %s)", fmt(sm$median_days[1]), fmt(sm$p25_days[1]), fmt(sm$p75_days[1])),
+        sprintf("%s to %s", fmt(sm$p10_days[1]), fmt(sm$p90_days[1]))) else c("n/r", "n/r")
+    c(if (is.na(n)) "NA" else suppress_display(n), "", cnt, q)
+  }
+  out <- data.frame(Row = c("Patients excluded (N)", "Observed follow-up after the index procedure, days:",
+                            paste0("   ", sub("-", " to ", bin_levels)),
+                            "Median (25th to 75th percentile), days", "10th to 90th percentile, days"),
+                    stringsAsFactors = FALSE)
+  for (g in names(groups)) out[[groups[[g]]]] <- one(g)
+  out
+}

@@ -49,6 +49,9 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   attrition_tbl <- rd("agg_cohort_attrition.csv")
   inclusion_tbl <- rd("agg_cohort_inclusion.csv")
   index_dates   <- rd("agg_index_dates.csv")
+  exc_bins      <- rd("agg_excluded_followup_bins.csv")
+  exc_summary   <- rd("agg_excluded_followup_summary.csv")
+  exc_available <- !is.null(exc_bins) && !is.null(exc_summary) && nrow(exc_summary) > 0L
   # CDM source metadata for Supplemental Table S1. Newer exports carry report_inputs/agg_database_meta_data.csv
   # (organisation-only holder); older ones only have the raw Strategus file next to report_inputs/, whose holder
   # field is reduced in build_cdm_source_table(), so both render safely.
@@ -92,6 +95,9 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   idx_dates_all <- if (!is.null(index_dates)) index_dates[index_dates$cohort_id == TARGET_IDS[1], ] else NULL
   period <- describe_study_period(derive_index_years(t_binary, cov_ref, t_settings, cohort_count, TARGET_IDS[1]), data_through,
                                   dates = idx_dates_all, fu_required = fu_required, n_excluded = n_fu_excluded)
+  if (fu_required && exc_available) {
+    period$follow_up <- paste(period$follow_up, "The number of patients excluded, by index procedure type, and their observed follow-up (separating patients still under observation at the data cut-off from those lost before it) are given in Supplemental Tables S2 and S3.")
+  }
 
   n_of <- function(id) cohort_count$cohort_subjects[cohort_count$cohort_id == id][1]
   tar_label <- function(id) {
@@ -256,6 +262,28 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   s1 <- build_cdm_source_table(cdm_meta, cov_ref, period)
   doc <- flextable::body_add_flextable(doc, build_generic_table(s1, col_widths = c(1.9, 4.6)))
   s_n <- 1L
+  if (exc_available) {
+    adm_days <- suppressWarnings(as.integer(exc_summary$administrative_window_days[1]))
+    s_n <- s_n + 1L
+    doc <- add_doc_heading(doc, sprintf("Supplemental Table S%d. Patients Excluded for Incomplete Follow-up", s_n), level = 2, heading_env = h)
+    doc <- add_doc_caption(doc, "",
+      paste("Eligible first lower extremity revascularizations were excluded if the patient was alive and had less than 365 days of observation",
+            "after the index procedure. 'Still under observation at the data cut-off' means observation ended within", adm_days,
+            "days of the CDM's latest observation end (indexed too recently to have a full year; not lost). 'Lost' means observation",
+            "ended earlier than that. '<5' = suppressed small count."))
+    doc <- flextable::body_add_flextable(doc, build_generic_table(
+      ec <- build_excluded_counts_table(cohort_count, exc_summary, cohort_names, TARGET_IDS, adm_days),
+      col_widths = c(2.7, rep(0.76, ncol(ec) - 1))))
+    s_n <- s_n + 1L
+    doc <- add_doc_heading(doc, sprintf("Supplemental Table S%d. Observed Follow-up of Patients Excluded for Incomplete Follow-up (All LER)", s_n), level = 2, heading_env = h)
+    doc <- add_doc_caption(doc, "",
+      paste("Days from the index procedure to the end of the observation period that contained it, for the excluded patients in the all-LER cohort.",
+            "Counts per follow-up interval (percent of all excluded) are given for all excluded patients only, because interval counts for the two subgroups would be",
+            "recoverable by subtraction; percentiles are shown for each group of at least", SMALL_CELL_THRESHOLD,
+            "patients (n/r = not reported). Where one interval or subgroup is suppressed, a second is suppressed too so it cannot be recovered. Minimum and maximum are not reported."))
+    doc <- flextable::body_add_flextable(doc, build_generic_table(
+      build_excluded_followup_table(exc_bins, exc_summary, TARGET_IDS[1]), col_widths = c(2.6, 1.3, 1.3, 1.3)))
+  }
   for (w in c(90, 365)) {
     s_n <- s_n + 1L
     doc <- add_incidence(doc, w, sprintf("Supplemental Table S%d. Outcomes Within %d Days by Index Procedure Type", s_n, w),
