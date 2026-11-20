@@ -1,7 +1,7 @@
 # pad-ler-pco-desc-report
 
 Word manuscript report for [`pad-ler-pco-desc`](https://github.com/Duke-Vascular-Informatics/pad-ler-pco-desc)
-(perioperative complications after lower extremity revascularization: open, endovascular, hybrid).
+(outcomes after lower extremity revascularization for chronic limb-threatening ischemia: open, endovascular, hybrid; PCO = patient-centered outcomes).
 Created from [`omop-report-template`](https://github.com/Duke-Vascular-Informatics/omop-report-template).
 
 **Renders from result artifacts only. No database connection, ever.**
