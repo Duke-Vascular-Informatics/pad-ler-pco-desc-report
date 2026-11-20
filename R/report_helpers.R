@@ -158,7 +158,7 @@ short_outcome_name <- function(x) {
 
 # Short LER-type column label from the target cohort name.
 short_target_name <- function(x) {
-  x <- sub("^\\[DVI\\]\\s*PCO LER index\\s*-?\\s*", "", x)
+  x <- sub("^\\[DVI\\]\\s*PCO LER index( [0-9]+y follow-up)?\\s*-?\\s*", "", x)
   x <- sub("^\\(open or endovascular\\)$", "All LER", x)
   x <- sub("^open only$", "Open", x)
   x <- sub("^endovascular only$", "Endovascular", x)
@@ -663,4 +663,99 @@ build_prior_observation_table <- function(po, cohort_count, cohort_names, target
                                      if (is.na(lt)) "n/a" else .cnt_pct(lt, an))
   }
   out
+}
+
+#' Patients analyzed by follow-up horizon: eligible (analyzed 1-year cohort + excluded for incomplete follow-up),
+#' analyzed at >= 1, 3 and 5 years (or death within). Returns NULL unless the 3-/5-year cohorts are in the export.
+build_horizon_counts_table <- function(cohort_count, cohort_names, target_ids) {
+  n <- function(id) { v <- .n_or_na(cohort_count$cohort_subjects[cohort_count$cohort_id == id]); v }
+  if (all(is.na(vapply(target_ids + 70, n, numeric(1))))) return(NULL)
+  lab <- stats::setNames(short_target_name(cohort_names$cohort_name), cohort_names$cohort_definition_id)
+  out <- data.frame(Row = c("Eligible first LER with CLTI (before follow-up rule)",
+                            "Analyzed: >= 1 year of follow-up, or death within 1 year",
+                            "Analyzed: >= 3 years of follow-up, or death within 3 years",
+                            "Analyzed: >= 5 years of follow-up, or death within 5 years"), stringsAsFactors = FALSE)
+  for (t in target_ids) {
+    a1 <- n(t); ex <- n(t + 60); a3 <- n(t + 70); a5 <- n(t + 80)
+    elig <- if (!is.na(a1) && !is.na(ex) && a1 >= 0 && ex >= 0) a1 + ex else NA_real_
+    out[[lab[as.character(t)]]] <- c(if (is.na(elig)) "n/a" else suppress_display(elig),
+                                      .cnt_pct(a1, elig), .cnt_pct(a3, elig), .cnt_pct(a5, elig))
+  }
+  out
+}
+
+# -- PRIMARY outcome tables: competing-risk cumulative incidence with IPCW (agg_cif.csv) ----------------
+# Produced by pad-ler-pco-desc R/extract_cumulative_incidence.R. One population per horizon (patients indexed early
+# enough to be observed to it); loss to follow-up handled by inverse-probability-of-censoring weights; death competing.
+# Counts below the small-cell threshold arrive as the -5 sentinel with the dependent proportions already blanked.
+HORIZON_DAYS_LABEL <- c(`30` = "30 Days", `90` = "90 Days", `365` = "1 Year", `1095` = "3 Years", `1825` = "5 Years")
+.pct_ci <- function(p, l, u) if (is.na(p)) NA_character_ else sprintf("%.1f%% (%.1f-%.1f)", 100 * p, 100 * l, 100 * u)
+
+#' @param value "outcome" = cumulative incidence of the outcome; "died_without" = died without the outcome (competing).
+#' @param estimator "ipcw" (covariate weights) or "km" (no covariates; Aalen-Johansen).
+build_cif_table <- function(cif, outcome_def, cohort_names, target_ids, horizon, value = c("outcome", "died_without"), estimator = "ipcw") {
+  value <- match.arg(value)
+  lab <- stats::setNames(short_target_name(cohort_names$cohort_name), cohort_names$cohort_definition_id)
+  od <- outcome_def[!duplicated(outcome_def$outcome_cohort_definition_id) & outcome_def$outcome_cohort_definition_id < COMPOSITE_ID_FLOOR, ]
+  if (value == "died_without") od <- od[od$outcome_cohort_definition_id != MORTALITY_OUTCOME_ID, ]
+  out <- data.frame(Outcome = short_outcome_name(od$outcome_name), stringsAsFactors = FALSE)
+  for (t in target_ids) {
+    cells <- vapply(od$outcome_cohort_definition_id, function(oid) {
+      r <- cif[cif$type_id == t & cif$outcome_id == oid & cif$horizon_days == horizon & cif$estimator == estimator, ]
+      if (nrow(r) == 0L) return("NA")
+      n <- r$persons_in_population[1]
+      if (n < 0) return(sprintf("<%d patients", SMALL_CELL_THRESHOLD))
+      if (value == "outcome") {
+        if (r$events_outcome_observed[1] < 0) return(sprintf("<%d events / N=%s", SMALL_CELL_THRESHOLD, suppress_display(n)))
+        s <- .pct_ci(r$cif_outcome[1], r$cif_outcome_lcl[1], r$cif_outcome_ucl[1])
+      } else {
+        if (r$events_death_observed[1] < 0) return(sprintf("<%d deaths / N=%s", SMALL_CELL_THRESHOLD, suppress_display(n)))
+        s <- .pct_ci(r$cif_death_without_outcome[1], r$cif_death_without_outcome_lcl[1], r$cif_death_without_outcome_ucl[1])
+      }
+      if (is.na(s)) "NA" else sprintf("%s [N=%s]", s, suppress_display(n))
+    }, character(1))
+    out[[lab[as.character(t)]]] <- cells
+  }
+  out
+}
+
+#' Comparison of the three estimators for the all-LER group: IPCW (primary), covariate-free Aalen-Johansen, and the
+#' cohort-based CohortIncidence tables (complete case among patients with that much follow-up). `key_only` keeps four
+#' headline outcomes for the main text.
+build_estimator_comparison <- function(cif, ci_summary, outcome_def, ci_tar, horizons, all_id, key_only = TRUE) {
+  od <- outcome_def[!duplicated(outcome_def$outcome_cohort_definition_id) & outcome_def$outcome_cohort_definition_id < COMPOSITE_ID_FLOOR, ]
+  if (key_only) od <- od[od$outcome_cohort_definition_id %in% c(MORTALITY_OUTCOME_ID, 9100317, 9100319, 9100320), ]
+  rows <- list()
+  for (i in seq_len(nrow(od))) for (h in horizons) {
+    oid <- od$outcome_cohort_definition_id[i]
+    g <- function(est) { r <- cif[cif$type_id == all_id & cif$outcome_id == oid & cif$horizon_days == h & cif$estimator == est, ]
+                         if (nrow(r) == 0L) return("NA")
+                         if (r$events_outcome_observed[1] < 0 || r$persons_in_population[1] < 0) return(sprintf("<%d events", SMALL_CELL_THRESHOLD))
+                         .pct_ci(r$cif_outcome[1], r$cif_outcome_lcl[1], r$cif_outcome_ucl[1]) }
+    tid <- ci_tar$tar_id[ci_tar$tar_end_offset == h][1]
+    tgt <- if (h == 1095) all_id + 70 else if (h == 1825) all_id + 80 else all_id
+    cb <- ci_summary[ci_summary$TARGET_COHORT_DEFINITION_ID == tgt & ci_summary$TAR_ID == tid & ci_summary$OUTCOME_ID == od$outcome_id[i], ]
+    cbs <- if (nrow(cb) == 0L) "NA" else {
+      ne <- suppressWarnings(as.numeric(cb$PERSON_OUTCOMES[1])); nr <- suppressWarnings(as.numeric(cb$PERSONS_AT_RISK[1]))
+      if (is.na(ne) || is.na(nr) || nr <= 0) "NA" else if (ne < 0) sprintf("<%d / %s", SMALL_CELL_THRESHOLD, suppress_display(nr))
+      else sprintf("%.1f%% (%s / %s)", 100 * ne / nr, suppress_display(ne), suppress_display(nr)) }
+    rows[[length(rows) + 1L]] <- data.frame(Outcome = short_outcome_name(od$outcome_name[i]), Horizon = HORIZON_DAYS_LABEL[[as.character(h)]],
+      `IPCW (primary)` = g("ipcw"), `Without covariates (Aalen-Johansen)` = g("km"), `Cohort-based (events / at risk)` = cbs,
+      stringsAsFactors = FALSE, check.names = FALSE)
+  }
+  do.call(rbind, rows)
+}
+
+#' Censoring-model diagnostics: how many patients were lost, whether the covariate (Cox) model was used, weight spread.
+build_cif_diagnostics_table <- function(diag) {
+  d <- diag[diag$estimator == "ipcw", ]
+  d <- d[order(d$censoring_definition, d$horizon_days), ]
+  data.frame(Horizon = HORIZON_DAYS_LABEL[as.character(d$horizon_days)],
+             `Censoring definition` = ifelse(d$censoring_definition == "mortality", "All-cause mortality", "Other outcomes"),
+             `Censoring model` = ifelse(d$model_used == "cox", "Cox (covariates)", ifelse(d$model_used == "km_fallback", "Kaplan-Meier (Cox not fitted)", d$model_used)),
+             `Patients in population` = suppress_display(d$persons_in_population),
+             `Lost to follow-up` = suppress_display(d$persons_lost_to_follow_up),
+             `Weight median` = sprintf("%.2f", d$weight_median), `Weight 99th pct` = sprintf("%.2f", d$weight_p99),
+             `Weight max` = sprintf("%.2f", d$weight_max), `Effective sample size` = sprintf("%.0f", d$effective_sample_size),
+             stringsAsFactors = FALSE, check.names = FALSE)
 }
