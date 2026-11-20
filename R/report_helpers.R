@@ -734,8 +734,15 @@ build_estimator_comparison <- function(cif, ci_summary, outcome_def, ci_tar, hor
                          .pct_ci(r$cif_outcome[1], r$cif_outcome_lcl[1], r$cif_outcome_ucl[1]) }
     tid <- ci_tar$tar_id[ci_tar$tar_end_offset == h][1]
     tgt <- if (h == 1095) all_id + 70 else if (h == 1825) all_id + 80 else all_id
+    # Cohort-based column: the in-house complete-case estimator (agg_cif estimator "cohort", ALL deaths from the death table) when the export
+    # has it; otherwise the CohortIncidence table (which cannot count deaths recorded after observation ended).
+    cr <- cif[cif$type_id == all_id & cif$outcome_id == oid & cif$horizon_days == h & cif$estimator == "cohort", ]
     cb <- ci_summary[ci_summary$TARGET_COHORT_DEFINITION_ID == tgt & ci_summary$TAR_ID == tid & ci_summary$OUTCOME_ID == od$outcome_id[i], ]
-    cbs <- if (nrow(cb) == 0L) "NA" else {
+    cbs <- if (nrow(cr) == 1L) {
+      ne <- cr$events_outcome_observed[1]; nr <- cr$persons_in_population[1]
+      if (nr < 0) sprintf("<%d patients", SMALL_CELL_THRESHOLD) else if (ne < 0) sprintf("<%d / %s", SMALL_CELL_THRESHOLD, suppress_display(nr))
+      else sprintf("%.1f%% (%s / %s)", 100 * ne / nr, suppress_display(ne), suppress_display(nr))
+    } else if (nrow(cb) == 0L) "NA" else {
       ne <- suppressWarnings(as.numeric(cb$PERSON_OUTCOMES[1])); nr <- suppressWarnings(as.numeric(cb$PERSONS_AT_RISK[1]))
       if (is.na(ne) || is.na(nr) || nr <= 0) "NA" else if (ne < 0) sprintf("<%d / %s", SMALL_CELL_THRESHOLD, suppress_display(nr))
       else sprintf("%.1f%% (%s / %s)", 100 * ne / nr, suppress_display(ne), suppress_display(nr)) }

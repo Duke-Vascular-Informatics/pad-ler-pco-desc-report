@@ -57,6 +57,7 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   cif_diag      <- rd("agg_cif_diagnostics.csv")
   cif_set       <- rd("agg_cif_settings.csv")
   use_cif       <- !is.null(cif) && nrow(cif) > 0L
+  cohort_est    <- use_cif && any(cif$estimator == "cohort")   # in-house cohort-based comparison that counts ALL deaths
   # Older exports named the 'no site/specialty' category after provider specialty only; same row, renamed.
   if (!is.null(vasc_fu)) vasc_fu$category[vasc_fu$category == "visits_specialty_not_recorded"] <- "visits_no_site_or_specialty"
   exc_available <- !is.null(exc_bins) && !is.null(exc_summary) && nrow(exc_summary) > 0L
@@ -124,7 +125,6 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   # death cohorts of the cohort-based comparison are rebuilt from the death table (hand-authored SQL). Both are recorded in the export.
   mort_cov <- use_cif && !is.null(cif_set) && any(cif_set$setting == "mortality_follow_up" & cif_set$value == "coverage_date")
   death_cov_date <- if (mort_cov) cif_set$value[cif_set$setting == "death_coverage_date"][1] else NA_character_
-  death_from_table <- isTRUE(config$death_cohorts_from_death_table)
   # CLTI restriction (2026-11-19): present when the all-LER cohort carries a "CLTI: ..." inclusion rule.
   clti <- !is.null(inclusion_tbl) && any(inclusion_tbl$cohort_definition_id == TARGET_IDS[1] & grepl("^CLTI", inclusion_tbl$name))
   # Size of the group with little/no prior observation (all-LER), from agg_prior_observation.csv when the export has it.
@@ -347,9 +347,10 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
     if (length(cmp_h) > 0L) {
       doc <- add_doc_heading(doc, sprintf("Table %d. Headline Outcomes: Weighted Versus Cohort-Based Estimates (All LER)", next_table()), level = 1, heading_env = h)
       doc <- add_doc_caption(doc, "", paste("IPCW (primary): weighted competing-risk cumulative incidence. Without covariates: the same estimator with unweighted censoring (Aalen-Johansen), which assumes loss to follow-up is unrelated to patient characteristics.",
-        "Cohort-based: patients with at least that much follow-up (or who died) analyzed as a complete-case cohort, events / patients at risk; it drops patients lost before the horizon, so it can differ when loss to follow-up is related to the outcome.",
-        if (death_from_table) "The cohort-based mortality and 'died without the outcome' figures also read deaths from the death table (not limited to observation periods), so they are comparable; the difference from the weighted estimate is the follow-up approach (complete case among patients with that much follow-up, versus following all patients to the death-coverage date)."
-        else "Mortality caution: the cohort-based mortality outcome (and the 'died without the outcome' tables) counts only deaths that fall inside an observation period, whereas the weighted analysis reads the death table directly, so deaths recorded after a patient's observation ended are missed by the cohort-based figures and they understate mortality.",
+        if (cohort_est) paste("Cohort-based: complete-case analysis of the patients with at least that much follow-up (at least 1 year for horizons up to 1 year), or who died within it, as events / patients at risk. All deaths are counted, read from the death table whether or not they fall inside an observation period.",
+          "Patients lost while alive are dropped but patients who died are kept, so this design tends to OVERSTATE mortality relative to following everyone (the weighted estimate), and for other outcomes it can differ when loss to follow-up is related to the outcome.")
+        else "Cohort-based: patients with at least that much follow-up (or who died) analyzed as a complete-case cohort, events / patients at risk; it drops patients lost before the horizon, so it can differ when loss to follow-up is related to the outcome.",
+        if (cohort_est) NULL else "Mortality caution: the cohort-based tables use CohortIncidence, which ends each patient's time at risk at the end of their observation period, so a death recorded after observation ended is never counted. Because about half of first-year deaths are recorded after observation ends, the cohort-based mortality (and the 'died without the outcome' tables) understate mortality; the weighted analysis reads the death table directly and is not affected.",
         "The full comparison is in the Supplemental Tables."))
       cmp <- build_estimator_comparison(cif, ci_summary, ci_outcome_all, ci_tar, cmp_h, TARGET_IDS[1], key_only = TRUE)
       doc <- flextable::body_add_flextable(doc, build_generic_table(cmp, col_widths = c(1.5, 0.7, 1.4, 1.5, 1.6)))
@@ -376,7 +377,7 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
     if (no_prior_req) paste("No minimum prior observation was required, to include patients new to the system who present and go to the operating room the same day. For these patients baseline comorbidities are under-recorded, prior-history exclusion for new-onset outcomes cannot work (an earlier occurrence elsewhere is invisible, so a pre-existing condition can be counted as a new event), and 'first' revascularization means first recorded, so a procedure done elsewhere earlier is not seen. ", po_sentence) else NULL,
     if (clti) "CLTI is identified from diagnosis codes for ischemic rest pain or ischemic tissue loss in the 365 days before through the index date. Patients whose CLTI was never coded in that window are excluded, and the codes do not stage severity or separate ischemic from mixed (for example neuropathic) wounds; 'gangrenous disorder' includes gangrene of any cause. Patients new to the system are included only if CLTI was coded on the day of presentation." else NULL,
     if (length(horizons) > 2L) "In the cohort-based tables, three- and five-year outcomes are reported only for patients who had at least that much observation after the index procedure, or who died within it. This favors patients who stayed in the system, the groups shrink with the horizon (and exclude recent procedures), and loss to follow-up beyond one year is not otherwise modeled; read long-horizon rates as applying to patients observable that long, not to all patients." else NULL,
-    if (use_cif && !death_from_table) "The cohort-based comparison tables count a death only if it falls inside an observation period, so they understate all-cause mortality and the proportion who died without an outcome whenever deaths are recorded after observation ended (as in registry-linked death data); the primary analysis reads the death table directly and is not affected." else NULL,
+    if (use_cif && !cohort_est) "The cohort-based comparison tables (CohortIncidence) end each patient's time at risk at the end of their observation period, so they do not count deaths recorded afterwards and understate all-cause mortality and the proportion who died without an outcome whenever deaths are recorded after observation ended (as in registry-linked death data); the primary analysis reads the death table directly and is not affected." else NULL,
     if (mort_cov) paste0("Assumption (data-driven, not verified): death capture is assumed complete up to ", death_cov_date, ", the latest death recorded among the study patients, so a patient with no recorded death is counted as alive to that date even after leaving the health system. The assumption rests on deaths being recorded in the death table beyond the end of observation (some over a year later) and on cohort death counts per quarter holding steady to that date; it was not checked against an external source such as the National Death Index. If deaths of patients who left the system are under-recorded, mortality is underestimated and survival overestimated, and the competing-risk estimates for other outcomes (which censor at observation end) are unaffected only in part. Mortality is not weighted for loss to follow-up.") else NULL,
     if (use_cif) "Inverse-probability-of-censoring weights remove bias from loss to follow-up only to the extent that loss is explained by the measured covariates (demographics, procedure type, index year, prior observation, recent utilization, and diagnoses counts). Patients new to the system have little history to condition on, an unmeasured reason for leaving the system (for example moving, or care elsewhere) cannot be corrected, and the end of the observation period is only a proxy for loss to follow-up. Weights can be large for patients resembling those who left, which widens the intervals; the weight diagnostics are in the Supplemental Tables." else NULL,
     "Only the first LER per patient is analyzed; per-procedure analyses are not reported.",
@@ -484,6 +485,22 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   }
   cb_horizons <- if (use_cif) unique(c(30, horizons)) else horizons
   cb_prefix <- if (use_cif) "Cohort-Based Comparison: " else ""
+  if (cohort_est) {
+    # In-house cohort-based tables (all deaths counted); replace the CohortIncidence ones.
+    for (hh in intersect(c(30, 90, 365, 1095, 1825), cif_horizons)) {
+      s_n <- s_n + 1L
+      doc <- add_doc_heading(doc, sprintf("Supplemental Table S%d. Cohort-Based Comparison: Outcomes Within %s", s_n, HORIZON_DAYS_LABEL[[as.character(hh)]]), level = 2, heading_env = h)
+      doc <- add_doc_caption(doc, "", paste("Complete-case cohort (patients with at least", if (hh <= 365) "1 year" else HORIZON_DAYS_LABEL[[as.character(hh)]], "of follow-up, or who died within it), cumulative proportion with the outcome, percent (95% bootstrap CI) [N = patients at risk]. All deaths counted from the death table. Not the primary analysis. '<5 events' = suppressed small count."))
+      ti <- build_cif_table(cif, ci_outcome_all, cohort_names, TARGET_IDS, hh, estimator = "cohort")
+      doc <- flextable::body_add_flextable(doc, build_generic_table(ti, col_widths = c(1.6, rep(1.0, ncol(ti) - 1))))
+      s_n <- s_n + 1L
+      doc <- add_doc_heading(doc, sprintf("Supplemental Table S%d. Cohort-Based Comparison: Died Without the Outcome Within %s", s_n, HORIZON_DAYS_LABEL[[as.character(hh)]]), level = 2, heading_env = h)
+      doc <- add_doc_caption(doc, "", "Same cohort as the preceding table: patients who died (any recorded date) within the window without a recorded outcome. Outcomes are recorded only during observation, so a patient who died after leaving the system is counted as dying without a recorded outcome. '<5 deaths' = suppressed small count.")
+      ti <- build_cif_table(cif, ci_outcome_all, cohort_names, TARGET_IDS, hh, value = "died_without", estimator = "cohort")
+      doc <- flextable::body_add_flextable(doc, build_generic_table(ti, col_widths = c(1.6, rep(1.0, ncol(ti) - 1))))
+    }
+    cb_horizons <- numeric(0)     # CohortIncidence tables are not repeated
+  }
   for (w in cb_horizons) {
     s_n <- s_n + 1L
     doc <- add_incidence(doc, w, sprintf("Supplemental Table S%d. %sOutcomes Within %s by Index Procedure Type", s_n, cb_prefix, horizon_label(w)),
