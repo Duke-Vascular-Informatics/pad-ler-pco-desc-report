@@ -116,6 +116,8 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   # Minimum prior observation required at index: recorded in _report_config.yaml by newer exports; older ones used 365.
   prior_days <- suppressWarnings(as.integer(config$min_prior_observation_days %||% 365L))
   no_prior_req <- !is.na(prior_days) && prior_days == 0L
+  # CLTI restriction (2026-11-19): present when the all-LER cohort carries a "CLTI: ..." inclusion rule.
+  clti <- !is.null(inclusion_tbl) && any(inclusion_tbl$cohort_definition_id == TARGET_IDS[1] & grepl("^CLTI", inclusion_tbl$name))
   # Size of the group with little/no prior observation (all-LER), from agg_prior_observation.csv when the export has it.
   po_sentence <- "The size of this group is not reported in this export."
   # Supplemental number of the prior-observation table: it is appended last (after S1, S2-S3, S4), so the earlier
@@ -150,7 +152,8 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   h <- new.env(); h$any_heading_written <- FALSE
 
   doc <- officer::body_add_fpar(doc, officer::fpar(make_doc_run(
-    "Perioperative Complications After Lower Extremity Revascularization: Open, Endovascular, and Hybrid Procedures",
+    if (clti) "Outcomes After Lower Extremity Revascularization for Chronic Limb-Threatening Ischemia: Open, Endovascular, and Hybrid Procedures"
+    else "Perioperative Complications After Lower Extremity Revascularization: Open, Endovascular, and Hybrid Procedures",
     bold = TRUE, font_size = 14)))
   doc <- officer::body_add_fpar(doc, officer::fpar(make_doc_run(sprintf("Generated %s", format(Sys.Date(), "%Y-%m-%d")), font_size = 9)))
   if (!is.null(config$cdm_database_name)) {
@@ -165,11 +168,13 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   # -- Executive Summary ----------------------------------------------------------
   doc <- add_doc_heading(doc, "Executive Summary", level = 1, heading_env = h)
   doc <- add_doc_paragraph(doc, sprintf(paste0(
-    "This descriptive report characterizes %s adults undergoing a first lower extremity revascularization (LER) ",
-    "and the perioperative and early post-operative complications that follow. By index procedure type, %s were ",
+    "This descriptive report characterizes %s adults ", if (clti) "with chronic limb-threatening ischemia (CLTI) " else "",
+    "undergoing a first lower extremity revascularization (LER) ",
+    "and the ", if (clti) "clinician-centered outcomes (perioperative complications, amputation and death) " else "perioperative and early post-operative complications ", "that follow. By index procedure type, %s were ",
     "open (infrainguinal or suprainguinal), %s endovascular only, %s hybrid (open and endovascular on the same day), ",
     "and %s had only non-specific limb-revascularization codes and could not be classified. Outcomes are ",
-    "reported as the number of patients with at least one event within 30, 90, and 365 days."),
+    "reported as the number of patients with at least one event within 30, 90, and 365 days.",
+    if (clti) " Patient-centered outcomes (pain, wound status, mobility, independence and quality of life) are not yet reported in this version." else ""),
     suppress_display(n_of(TARGET_IDS[1])), suppress_display(n_of(TARGET_IDS[2])), suppress_display(n_of(TARGET_IDS[3])),
     suppress_display(n_of(TARGET_IDS[4])), suppress_display(n_of(TARGET_IDS[5]))))
 
@@ -188,6 +193,7 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
     "The index event was a patient's first recorded open or endovascular lower extremity revascularization, age >= 18",
     if (no_prior_req) "and with no minimum prior observation, so patients not previously known to the health system who present and are taken to the operating room on the day of presentation are included. 'First' means the first procedure recorded in the data."
     else sprintf("and with >= %d days of prior observation.", prior_days),
+    if (clti) "Only patients with chronic limb-threatening ischemia (CLTI) were included, defined as a recorded diagnosis of ischemic rest pain or ischemic tissue loss (ischemic ulcer or gangrene) from 365 days before through the index date (SNOMED concept sets from the local phenotype catalog; no Rutherford or WIfI staging is available in the CDM)." else "",
     "Open procedures combine the infrainguinal (OLER) and suprainguinal",
     "(SUPRA-OLER) concept sets; endovascular procedures use the ELER concept set (all [DVI] ATLAS concept sets).",
     "Patients were classified by the procedure codes on the index day as open, endovascular only, or hybrid (both",
@@ -283,7 +289,7 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
                     "death minus patients with the outcome. Together with the outcome table, the remainder of each at-risk group neither had",
                     "the outcome nor died. '<5' = suppressed small count; 'n/a' = the outcome count itself is suppressed, so the difference cannot be given.")
   t_out30 <- next_table()
-  doc <- add_incidence(doc, 30, sprintf("Table %d. Outcomes Within 30 Days by Index Procedure Type", t_out30), out_cap)
+  doc <- add_incidence(doc, 30, sprintf("Table %d. %sOutcomes Within 30 Days by Index Procedure Type", t_out30, if (clti) "Clinician-Centered " else ""), out_cap)
   if (has_composites) {
     doc <- add_incidence(doc, 30, sprintf("Table %d. Deaths Without the Outcome Within 30 Days", next_table()), died_cap, value = "died_without")
   }
@@ -300,6 +306,7 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
     "Open and endovascular classification depends on procedure coding on the index day; patients with only non-specific umbrella codes are reported separately and hybrid procedures staged on different days are classified by the first procedure only.",
     if (!is.null(vasc_fu)) "Follow-up by the system and by vascular surgery is judged from documented visits and the care site of each visit (the source CDM has no provider data). Attribution to vascular surgery is a proxy: a visit at a vascular clinic may not be with a surgeon, a vascular surgeon seen at another site is missed, vascular-laboratory ultrasound visits are not counted, and visits with no care site are reported separately. Care delivered outside the CDM is invisible, so 'no documented follow-up' does not mean no follow-up." else NULL,
     if (no_prior_req) paste("No minimum prior observation was required, to include patients new to the system who present and go to the operating room the same day. For these patients baseline comorbidities are under-recorded, prior-history exclusion for new-onset outcomes cannot work (an earlier occurrence elsewhere is invisible, so a pre-existing condition can be counted as a new event), and 'first' revascularization means first recorded, so a procedure done elsewhere earlier is not seen. ", po_sentence) else NULL,
+    if (clti) "CLTI is identified from diagnosis codes for ischemic rest pain or ischemic tissue loss in the 365 days before through the index date. Patients whose CLTI was never coded in that window are excluded, and the codes do not stage severity or separate ischemic from mixed (for example neuropathic) wounds; 'gangrenous disorder' includes gangrene of any cause. Patients new to the system are included only if CLTI was coded on the day of presentation." else NULL,
     "Only the first LER per patient is analyzed; per-procedure analyses are not reported.",
     "Outcomes with no usable OMOP coding (wound healing, functional-status decline, return to work), cause-specific mortality, and non-home discharge are not included in this report.")) {
     doc <- add_doc_paragraph(doc, paste0("- ", txt))

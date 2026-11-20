@@ -7,7 +7,7 @@ Shared baseline (applies first):
 ## Local Overrides
 
 - Report repo for [`pad-ler-pco-desc`](https://github.com/Duke-Vascular-Informatics/pad-ler-pco-desc)
-  (perioperative complications after lower extremity revascularization). Built from
+  (patient-centered outcomes, PCO, after lower extremity revascularization in chronic limb-threatening ischemia). Built from
   `omop-report-template`. **Renders from result artifacts only; never gains a database
   dependency.** A query the report needs belongs in `pad-ler-pco-desc`'s
   `R/extract_report_inputs.R`.
