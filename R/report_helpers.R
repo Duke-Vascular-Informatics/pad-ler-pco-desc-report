@@ -903,3 +903,27 @@ build_disposition_table <- function(disp, cohort_names, target_ids) {
   }
   out
 }
+
+# =============================================================================
+# Phenotype definitions and validation status (Supplemental table).
+# pst  = agg_phenotype_status.csv (one row per phenotype group, from inst/phenotype_status.yaml + the cohort files' fingerprints)
+# val  = agg_pco_validation.csv or NULL (chart-review results; absent until a validation round is scored and exported)
+# Returns a data.frame: Phenotype | Definition source | Status | Chart-review result. The result column shows n/denominator and the
+# Wilson 95% CI of the group's validation_variable / validation_stat row; cells already suppressed upstream pass through as "<5".
+# =============================================================================
+build_phenotype_status_table <- function(pst, val = NULL) {
+  fmt <- function(r) {
+    if (is.null(r) || !nrow(r)) return("not yet validated")
+    r <- r[1, ]; num <- function(x) suppressWarnings(as.numeric(x))
+    if (is.na(num(r$denominator)) || is.na(num(r$estimate))) return("<5 (suppressed)")
+    sprintf("%s: %.0f%% (%.0f%%-%.0f%%), %s/%s", r$stat, 100 * num(r$estimate), 100 * num(r$lcl), 100 * num(r$ucl), r$n, r$denominator)
+  }
+  lab <- c(unvalidated = "Not yet validated", in_development = "Being refined", validated = "Validated", structured = "Structured field or rule; not chart-reviewed")
+  res <- vapply(seq_len(nrow(pst)), function(i) {
+    vv <- pst$validation_variable[i]; ss <- pst$validation_stat[i]
+    if (is.na(vv) || !nzchar(vv) || is.null(val)) return(if (pst$status[i] == "structured") "n/a" else "not yet validated")
+    fmt(val[val$variable == vv & val$stat == ss, , drop = FALSE])
+  }, character(1))
+  data.frame(Phenotype = pst$label, `Definition source` = pst$source, Status = unname(lab[pst$status]), `Chart-review result` = res,
+             check.names = FALSE, stringsAsFactors = FALSE)
+}

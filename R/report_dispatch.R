@@ -53,6 +53,8 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   exc_summary   <- rd("agg_excluded_followup_summary.csv")
   vasc_fu       <- rd("agg_followup_vascular.csv")
   prior_obs     <- rd("agg_prior_observation.csv")
+  pheno_status  <- rd("agg_phenotype_status.csv")  # phenotype groups + validation status (inst/phenotype_status.yaml)
+  pheno_val     <- rd("agg_pco_validation.csv")    # chart-review results; absent until a validation round is scored and exported
   t1c           <- rd("agg_table1.csv")           # curated Table 1 (demographics + diabetes / ESRD / CAD / CLTI presentation)
   disp          <- rd("agg_index_disposition.csv") # discharge disposition of the index hospitalization (non-home discharge)
   los           <- rd("agg_index_los.csv")        # length of stay of the index hospitalization (perioperative outcome)
@@ -428,6 +430,9 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
     if (use_cif) "Inverse-probability-of-censoring weights remove bias from loss to follow-up only to the extent that loss is explained by the measured covariates (demographics, procedure type, index year, prior observation, recent utilization, and diagnoses counts). Patients new to the system have little history to condition on, an unmeasured reason for leaving the system (for example moving, or care elsewhere) cannot be corrected, and the end of the observation period is only a proxy for loss to follow-up. Weights can be large for patients resembling those who left, which widens the intervals; the weight diagnostics are in the Supplemental Tables." else NULL,
     if (!is.null(disp)) "Non-home discharge and length of stay come from the inpatient visit that contains the index date and its recorded discharge destination. Unknown or unmapped dispositions are excluded from the denominator (a high unknown share would bias the rate), a home source code overrides a conflicting concept, in-hospital deaths are counted as non-home unless the second row is used, and a transfer recorded as separate visits is not merged. Patients without an inpatient visit around the index date (for example same-day procedures) have no disposition." else NULL,
     if (!is.null(t1c)) "Comorbidities in Table 1 are taken from the patient's recorded history on or before the index date; patients new to the system have little history, so diabetes, end-stage renal disease and coronary artery disease are minimum prevalences. Coronary artery disease uses the [DVI] definition (coronary arteriosclerosis and descendants), so a patient with only an acute coronary event coded is not counted, and end-stage renal disease follows the [DVI] dialysis-dependent definition." else NULL,
+    if (!is.null(pheno_status)) paste0("All exposures and outcomes are defined by OMOP codes (phenotype version ", config$phenotype_version %||% "unknown", ") and are ",
+      if (!is.null(pheno_val)) "validated only as shown in the Phenotype Definitions and Validation Status supplement; groups without a chart-review result are unvalidated, so misclassification (coding errors, procedures or events recorded elsewhere) is not quantified for them. Rates should be read with the reported predictive values in mind." else
+      "not yet validated against chart review in this report (Phenotype Definitions and Validation Status supplement); misclassification is not quantified, and rates are estimates of coded events, not confirmed clinical events.") else NULL,
     "Only the first LER per patient is analyzed; per-procedure analyses are not reported.",
     "Outcomes with no usable OMOP coding (wound healing, functional-status decline, return to work), cause-specific mortality, and non-home discharge are not included in this report.")) {
     doc <- add_doc_paragraph(doc, paste0("- ", txt))
@@ -501,6 +506,15 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
     doc <- flextable::body_add_flextable(doc, build_generic_table(
       po_t <- build_prior_observation_table(prior_obs, cohort_count, cohort_names, TARGET_IDS),
       col_widths = c(2.9, rep(0.72, ncol(po_t) - 1))))
+  }
+  if (!is.null(pheno_status)) {
+    s_n <- s_n + 1L
+    doc <- add_doc_heading(doc, sprintf("Supplemental Table S%d. Phenotype Definitions and Validation Status", s_n), level = 2, heading_env = h)
+    doc <- add_doc_caption(doc, "", paste0("Phenotype version ", config$phenotype_version %||% "unknown", " (definition fingerprint ", config$phenotype_fingerprint %||% "unknown",
+      "; chart-review round: ", config$phenotype_validation_round %||% "none", "). The fingerprint changes whenever any cohort definition file changes, so results from different runs can be matched to the definitions that produced them. ",
+      "Chart-review results are positive predictive values (and, for outcomes, sensitivity in a random sample of study patients) with Wilson 95% confidence intervals, from a random sample of patients reserved for validation; ",
+      "they describe the version shown, and a result is reported only for a definition that was frozen before it was scored."))
+    doc <- flextable::body_add_flextable(doc, build_generic_table(build_phenotype_status_table(pheno_status, pheno_val), col_widths = c(2.0, 2.0, 1.1, 1.6)))
   }
   if (!is.null(t1c)) { s_n <- s_n + 1L; doc <- add_baseline_prevalent(doc, sprintf("Supplemental Table S%d. Most Prevalent Baseline Conditions and Medications (Characterization)", s_n), 2) }
   if (use_cif) {

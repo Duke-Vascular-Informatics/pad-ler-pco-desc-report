@@ -24,6 +24,7 @@ Shared baseline (applies first):
   and the composite outcomes (older exports fall back to calendar years and the old follow-up wording). Deferred outcomes are NOT reported:
   CV mortality, wound healing, functional-status decline, return to work, non-home
   discharge, related/unrelated readmission.
+- Supplemental "Phenotype Definitions and Validation Status" table + a limitation bullet appear when the export has `agg_phenotype_status.csv`; chart-review PPV/sensitivity fill in when `agg_pco_validation.csv` is present (config carries phenotype version + fingerprint).
 - Table 2 comorbidity/medication rows are the most prevalent groups in the all-LER cohort,
   not a curated clinical list. Curate before manuscript use.
 - Never present a render from the synthetic CDM as a result; `GenerateReport.R` prints a
