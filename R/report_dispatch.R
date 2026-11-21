@@ -53,6 +53,9 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   exc_summary   <- rd("agg_excluded_followup_summary.csv")
   vasc_fu       <- rd("agg_followup_vascular.csv")
   prior_obs     <- rd("agg_prior_observation.csv")
+  t1c           <- rd("agg_table1.csv")           # curated Table 1 (demographics + diabetes / ESRD / CAD / CLTI presentation)
+  disp          <- rd("agg_index_disposition.csv") # discharge disposition of the index hospitalization (non-home discharge)
+  los           <- rd("agg_index_los.csv")        # length of stay of the index hospitalization (perioperative outcome)
   cif           <- rd("agg_cif.csv")                 # PRIMARY outcome analysis (competing-risk cumulative incidence, IPCW)
   cif_diag      <- rd("agg_cif_diagnostics.csv")
   cif_set       <- rd("agg_cif_settings.csv")
@@ -182,7 +185,7 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
     "and the ", if (clti) "clinician-centered outcomes (perioperative complications, amputation and death) " else "perioperative and early post-operative complications ", "that follow. By index procedure type, %s were ",
     "open (infrainguinal or suprainguinal), %s endovascular only, %s hybrid (open and endovascular on the same day), ",
     "and %s had only non-specific limb-revascularization codes and could not be classified. Outcomes are ",
-    "reported as the number of patients with at least one event within 30, 90, and 365 days.",
+    if (use_cif) "reported as cumulative incidence: perioperative complications within 30 days, and amputation, chronic pain, impaired ambulation, repeat revascularization, readmission and death at 30 days, 90 days, 1, 3 and 5 years." else "reported as the number of patients with at least one event within 30, 90, and 365 days.",
     if (clti) " Patient-centered outcomes (pain, wound status, mobility, independence and quality of life) are not yet reported in this version." else ""),
     suppress_display(n_of(TARGET_IDS[1])), suppress_display(n_of(TARGET_IDS[2])), suppress_display(n_of(TARGET_IDS[3])),
     suppress_display(n_of(TARGET_IDS[4])), suppress_display(n_of(TARGET_IDS[5]))))
@@ -214,7 +217,9 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   doc <- add_doc_paragraph(doc, paste0(
     "Outcomes: ", paste(outs, collapse = "; "), ". Each patient counts once per window (at least one event in ",
     tar_label(tar_id_for(30)), ", ", tar_label(tar_id_for(90)), ", or ", tar_label(tar_id_for(365)),
-    "), and, where the data allow, within 3 and 5 years in the supplemental tables (analyzed in cohorts that require that much follow-up, or death). Day 0 (the index procedure) is excluded. Outcome concept sets are the authoritative [DVI] ATLAS definitions."))
+    if (use_cif) paste0(" and 3 and 5 years after the index procedure). Results are organized by outcome. Perioperative complications (myocardial infarction, stroke, heart failure, venous thromboembolism, surgical site infection, wound dehiscence) are reported at 30 days only; ",
+                        "major and minor amputation, chronic pain, impaired ambulation, repeat revascularization (re-intervention), inpatient readmission and death are reported at 30 days, 90 days, 1, 3 and 5 years; depression is in the supplement.", if (!is.null(los)) " Length of stay and non-home discharge (the discharge disposition of the index hospitalization) are also reported as perioperative outcomes." else "", " Day 0 (the index procedure) is excluded. Outcome concept sets are the authoritative [DVI] ATLAS definitions.")
+    else "), and, where the data allow, within 3 and 5 years in the supplemental tables (analyzed in cohorts that require that much follow-up, or death). Day 0 (the index procedure) is excluded. Outcome concept sets are the authoritative [DVI] ATLAS definitions."))
   if (new_onset) {
     doc <- add_doc_paragraph(doc, paste0(
       "Outcomes are new-onset events. A patient with a prior occurrence of the outcome is removed from that outcome's at-risk ",
@@ -257,6 +262,18 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   # -- Table 1: cohort flow (newer exports) ----------------------------------------
   tnum <- 0L
   next_table <- function() { tnum <<- tnum + 1L; tnum }
+  # -- Table 1: patient characteristics (curated; demographics as in pad-amp-nhd-val plus diabetes, ESRD, CAD, CLTI presentation) -------------------
+  if (!is.null(t1c)) {
+    doc <- add_doc_heading(doc, sprintf("Table %d. Patient Characteristics by Index Procedure Type", next_table()), level = 1, heading_env = h)
+    doc <- add_doc_caption(doc, "", paste("Eligible patients with CLTI undergoing a first lower extremity revascularization. Age at the index date; sex, race and ethnicity from the person record (race and ethnicity are separate fields, so the two sections each sum to 100%).",
+      "Comorbidities are recorded on or before the index date anywhere in the patient's available history, so patients with little prior observation have little recorded history and the prevalences are minimums:",
+      "diabetes mellitus ([DVI] Diabetes Mellitus concept set); end-stage renal disease or dialysis dependence ([DVI] Dialysis-dependent ESRD: end-stage renal disease conditions and the observation of dependence on dialysis); coronary artery disease ([DVI] Coronary Artery Disease: coronary arteriosclerosis).",
+      "CLTI presentation is the diagnosis that qualified the patient (tissue loss = ischemic ulcer, ischemic gangrene or gangrenous disorder; rest pain = ischemic rest pain), recorded from 365 days before through the index date; a patient can have both.",
+      "Cells show n (% of the column); '<5' = suppressed small count; n/r = not reported."))
+    t1tab <- build_table1_curated(t1c, cohort_names, TARGET_IDS)
+    doc <- flextable::body_add_flextable(doc, build_generic_table(t1tab, col_widths = c(3.0, rep(0.9, ncol(t1tab) - 1))))
+  }
+
   # -- Figure 1: CONSORT-style patient flow (needs the follow-up eligibility rule in the export) ----
   if (!is.null(attrition_tbl) && !is.null(inclusion_tbl)) {
     consort_png <- build_consort_figure(attrition_tbl, inclusion_tbl, cohort_count, cohort_names, TARGET_IDS,
@@ -297,19 +314,22 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   }
 
   # -- Baseline characteristics ------------------------------------------------------
-  t1 <- build_table1_by_ler_type(t_binary, t_continuous, cov_ref, t_settings, cohort_count, cohort_names, TARGET_IDS)
-  no_meds <- isTRUE(attr(t1, "no_medications"))
-  doc <- add_doc_heading(doc, sprintf("Table %d. Baseline Characteristics by Index Procedure Type", next_table()), level = 1, heading_env = h)
-  doc <- add_doc_caption(doc, "",
-    paste("Characteristics on or before the index date (conditions: 365 days prior).",
-          if (no_prior_req) "Patients with little or no prior observation have little or no recorded history, so baseline conditions and medications are underestimated for them." else "",
-          "Comorbidity",
-          "rows are the most prevalent groups in the all-LER cohort, not a curated clinical list.",
-          "n/r = not reported (count <5 or prevalence <1% in that group).",
-          if (no_meds) paste("No medication rows are shown: this export contains no drug-era covariates, so medication use could not",
-                             "be described (the analysis requested drug-group covariates; the source drug_era table may be empty).") else
-            "Medication rows are the most prevalent drug groups, not a curated list."))
-  doc <- flextable::body_add_flextable(doc, build_generic_table(t1, col_widths = c(2.4, rep(0.9, ncol(t1) - 1))))
+  # Most-prevalent baseline conditions/medications from Characterization (not curated). With the curated Table 1 present it moves to the supplement.
+  add_baseline_prevalent <- function(doc, title, level) {
+    t1 <- build_table1_by_ler_type(t_binary, t_continuous, cov_ref, t_settings, cohort_count, cohort_names, TARGET_IDS)
+    no_meds <- isTRUE(attr(t1, "no_medications"))
+    doc <- add_doc_heading(doc, title, level = level, heading_env = h)
+    doc <- add_doc_caption(doc, "",
+      paste("Characteristics on or before the index date (conditions: 365 days prior).",
+            if (no_prior_req) "Patients with little or no prior observation have little or no recorded history, so baseline conditions and medications are underestimated for them." else "",
+            "Comorbidity rows are the most prevalent groups in the all-LER cohort, not a curated clinical list (the curated characteristics are in Table 1).",
+            "n/r = not reported (count <5 or prevalence <1% in that group).",
+            if (no_meds) paste("No medication rows are shown: this export contains no drug-era covariates, so medication use could not",
+                               "be described (the analysis requested drug-group covariates; the source drug_era table may be empty).") else
+              "Medication rows are the most prevalent drug groups, not a curated list."))
+    flextable::body_add_flextable(doc, build_generic_table(t1, col_widths = c(2.4, rep(0.9, ncol(t1) - 1))))
+  }
+  if (is.null(t1c)) doc <- add_baseline_prevalent(doc, sprintf("Table %d. Baseline Characteristics by Index Procedure Type", next_table()), 1)
 
   # -- Outcome tables ------------------------------------------------------------------
   # Long horizons (3 y = 1095 d, 5 y = 1825 d) use their own long-follow-up cohorts (id + 70 / + 80): patients with that much
@@ -336,23 +356,49 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
                     "so a patient who died without the outcome is not counted as event-free. '<5 events' = suppressed small count.",
                     if (new_onset) " N differs by outcome because patients with a prior occurrence of that outcome are excluded." else "")
   if (use_cif) {
-    for (hh in intersect(c(30, 365, 1095, 1825), cif_horizons)) {
-      tn <- next_table(); if (hh == 30) t_out30 <- tn
-      doc <- add_doc_heading(doc, sprintf("Table %d. %sCumulative Incidence of Outcomes Within %s by Index Procedure Type", tn, if (clti) "Clinician-Centered " else "", HORIZON_DAYS_LABEL[[as.character(hh)]]), level = 1, heading_env = h)
-      doc <- add_doc_caption(doc, "", paste0(cif_cap, if (hh >= 365) sprintf(" Population: patients indexed at least %s before the end of the data.", tolower(HORIZON_DAYS_LABEL[[as.character(hh)]])) else ""))
-      ti <- build_cif_table(cif, ci_outcome_all, cohort_names, TARGET_IDS, hh)
-      doc <- flextable::body_add_flextable(doc, build_generic_table(ti, col_widths = c(1.6, rep(1.0, ncol(ti) - 1))))
+    # Organised BY OUTCOME (study-team decision 2026-11-21): perioperative complications at 30 days only; the long-term outcomes across all windows.
+    win_all <- intersect(OUTCOME_WINDOWS, cif_horizons)
+    oname <- function(oid) short_outcome_name(ci_outcome_all$outcome_name[match(oid, ci_outcome_all$outcome_cohort_definition_id)][1])
+    wcap <- paste0(" Each time window uses the patients who were indexed at least that long before the end of the data, so N falls with the window (longer windows describe earlier procedures).")
+    t_out30 <- next_table()
+    doc <- add_doc_heading(doc, sprintf("Table %d. Perioperative Complications Within 30 Days by Index Procedure Type", t_out30), level = 1, heading_env = h)
+    doc <- add_doc_caption(doc, "", paste0(cif_cap, " Perioperative complications are reported at 30 days only.",
+      if (!is.null(disp)) " Non-home discharge is not a cumulative-incidence estimate: it is the percent of patients with a known discharge disposition (Wilson 95% CI) who were discharged to a non-home destination from the index hospitalization, including in-hospital death (the second row excludes patients who died during the stay); patients with an unknown disposition are not in the denominator." else ""))
+    ti <- build_cif_table(cif, ci_outcome_all, cohort_names, TARGET_IDS, 30, outcome_ids = PERIOP_IDS)
+    if (!is.null(disp)) ti <- rbind(ti, periop_nhd_rows(disp, cohort_names, TARGET_IDS, names(ti)[-1]))
+    doc <- flextable::body_add_flextable(doc, build_generic_table(ti, col_widths = c(1.6, rep(1.0, ncol(ti) - 1))))
+    if (!is.null(los)) {
+      doc <- add_doc_heading(doc, sprintf("Table %d. Perioperative Outcome: Length of Stay of the Index Hospitalization", next_table()), level = 1, heading_env = h)
+      doc <- add_doc_caption(doc, "", paste("Length of stay is the time from admission to discharge of the inpatient stay (visit type Inpatient Visit) that contains the index date; overlapping inpatient visits are merged, and a same-day stay is 0 days.",
+        "Patients with no inpatient visit around the index date (for example same-day procedures) are counted separately and are not included in the length-of-stay statistics. All eligible CLTI first-LER patients are included (follow-up is not needed for this outcome).",
+        "Length of stay is not censored at death, so an in-hospital death ends the stay. It depends on how the source system records visits (a transfer recorded as separate, non-overlapping visits is not merged). n/r = not reported (fewer than 5 stays); '<5' = suppressed small count."))
+      lt <- build_los_table(los, cohort_names, TARGET_IDS)
+      doc <- flextable::body_add_flextable(doc, build_generic_table(lt, col_widths = c(2.6, rep(0.95, ncol(lt) - 1))))
+    }
+    if (!is.null(disp)) {
+      doc <- add_doc_heading(doc, sprintf("Table %d. Discharge Disposition of the Index Hospitalization", next_table()), level = 1, heading_env = h)
+      doc <- add_doc_caption(doc, "", paste("Disposition of the inpatient stay containing the index date (the discharging visit is the one with the latest end date). Home = discharged to home or self-care or to home health (UB-04 codes 01 and 06, CMS place of service Home, and their mapped concepts, or a home source code such as HO, HH, HM, AM or HOME;",
+        "a home source code overrides a conflicting concept). Non-home = any other known destination (facility, rehabilitation, hospice, or death during the stay). Unknown or unmapped dispositions are in neither group. The definition follows pad-amp-nhd-val. '<5' = suppressed small count."))
+      dt <- build_disposition_table(disp, cohort_names, TARGET_IDS)
+      doc <- flextable::body_add_flextable(doc, build_generic_table(dt, col_widths = c(3.1, rep(0.9, ncol(dt) - 1))))
+    }
+    for (oid in LONGTERM_IDS) {
+      if (!any(cif$outcome_id == oid)) next
+      doc <- add_doc_heading(doc, sprintf("Table %d. %s: Cumulative Incidence by Time Window and Index Procedure Type", next_table(), oname(oid)), level = 1, heading_env = h)
+      doc <- add_doc_caption(doc, "", paste0(cif_cap, wcap, if (oid == MORTALITY_OUTCOME_ID) paste0(" Death is followed to ", if (mort_cov) death_cov_date else "the end of observation", if (mort_cov) " on the assumption of complete death capture (see Limitations); mortality is not weighted." else ".") else ""))
+      ti <- build_cif_outcome_table(cif, ci_outcome_all, cohort_names, TARGET_IDS, oid, win_all)
+      doc <- flextable::body_add_flextable(doc, build_generic_table(ti, col_widths = c(1.1, rep(1.1, ncol(ti) - 1))))
     }
     cmp_h <- intersect(c(365, 1095, 1825), cif_horizons)
     if (length(cmp_h) > 0L) {
-      doc <- add_doc_heading(doc, sprintf("Table %d. Headline Outcomes: Weighted Versus Cohort-Based Estimates (All LER)", next_table()), level = 1, heading_env = h)
+      doc <- add_doc_heading(doc, sprintf("Table %d. Long-Term Outcomes: Weighted Versus Cohort-Based Estimates (All LER)", next_table()), level = 1, heading_env = h)
       doc <- add_doc_caption(doc, "", paste("IPCW (primary): weighted competing-risk cumulative incidence. Without covariates: the same estimator with unweighted censoring (Aalen-Johansen), which assumes loss to follow-up is unrelated to patient characteristics.",
         if (cohort_est) paste("Cohort-based: complete-case analysis of the patients with at least that much follow-up (at least 1 year for horizons up to 1 year), or who died within it, as events / patients at risk. All deaths are counted, read from the death table whether or not they fall inside an observation period.",
           "Patients lost while alive are dropped but patients who died are kept, so this design tends to OVERSTATE mortality relative to following everyone (the weighted estimate), and for other outcomes it can differ when loss to follow-up is related to the outcome.")
         else "Cohort-based: patients with at least that much follow-up (or who died) analyzed as a complete-case cohort, events / patients at risk; it drops patients lost before the horizon, so it can differ when loss to follow-up is related to the outcome.",
         if (cohort_est) NULL else "Mortality caution: the cohort-based tables use CohortIncidence, which ends each patient's time at risk at the end of their observation period, so a death recorded after observation ended is never counted. Because about half of first-year deaths are recorded after observation ends, the cohort-based mortality (and the 'died without the outcome' tables) understate mortality; the weighted analysis reads the death table directly and is not affected.",
         "The full comparison is in the Supplemental Tables."))
-      cmp <- build_estimator_comparison(cif, ci_summary, ci_outcome_all, ci_tar, cmp_h, TARGET_IDS[1], key_only = TRUE)
+      cmp <- build_estimator_comparison(cif, ci_summary, ci_outcome_all, ci_tar, cmp_h, TARGET_IDS[1], outcome_ids = LONGTERM_IDS)
       doc <- flextable::body_add_flextable(doc, build_generic_table(cmp, col_widths = c(1.5, 0.7, 1.4, 1.5, 1.6)))
     }
   } else {
@@ -380,6 +426,8 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
     if (use_cif && !cohort_est) "The cohort-based comparison tables (CohortIncidence) end each patient's time at risk at the end of their observation period, so they do not count deaths recorded afterwards and understate all-cause mortality and the proportion who died without an outcome whenever deaths are recorded after observation ended (as in registry-linked death data); the primary analysis reads the death table directly and is not affected." else NULL,
     if (mort_cov) paste0("Assumption (data-driven, not verified): death capture is assumed complete up to ", death_cov_date, ", the latest death recorded among the study patients, so a patient with no recorded death is counted as alive to that date even after leaving the health system. The assumption rests on deaths being recorded in the death table beyond the end of observation (some over a year later) and on cohort death counts per quarter holding steady to that date; it was not checked against an external source such as the National Death Index. If deaths of patients who left the system are under-recorded, mortality is underestimated and survival overestimated, and the competing-risk estimates for other outcomes (which censor at observation end) are unaffected only in part. Mortality is not weighted for loss to follow-up.") else NULL,
     if (use_cif) "Inverse-probability-of-censoring weights remove bias from loss to follow-up only to the extent that loss is explained by the measured covariates (demographics, procedure type, index year, prior observation, recent utilization, and diagnoses counts). Patients new to the system have little history to condition on, an unmeasured reason for leaving the system (for example moving, or care elsewhere) cannot be corrected, and the end of the observation period is only a proxy for loss to follow-up. Weights can be large for patients resembling those who left, which widens the intervals; the weight diagnostics are in the Supplemental Tables." else NULL,
+    if (!is.null(disp)) "Non-home discharge and length of stay come from the inpatient visit that contains the index date and its recorded discharge destination. Unknown or unmapped dispositions are excluded from the denominator (a high unknown share would bias the rate), a home source code overrides a conflicting concept, in-hospital deaths are counted as non-home unless the second row is used, and a transfer recorded as separate visits is not merged. Patients without an inpatient visit around the index date (for example same-day procedures) have no disposition." else NULL,
+    if (!is.null(t1c)) "Comorbidities in Table 1 are taken from the patient's recorded history on or before the index date; patients new to the system have little history, so diabetes, end-stage renal disease and coronary artery disease are minimum prevalences. Coronary artery disease uses the [DVI] definition (coronary arteriosclerosis and descendants), so a patient with only an acute coronary event coded is not counted, and end-stage renal disease follows the [DVI] dialysis-dependent definition." else NULL,
     "Only the first LER per patient is analyzed; per-procedure analyses are not reported.",
     "Outcomes with no usable OMOP coding (wound healing, functional-status decline, return to work), cause-specific mortality, and non-home discharge are not included in this report.")) {
     doc <- add_doc_paragraph(doc, paste0("- ", txt))
@@ -454,26 +502,36 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
       po_t <- build_prior_observation_table(prior_obs, cohort_count, cohort_names, TARGET_IDS),
       col_widths = c(2.9, rep(0.72, ncol(po_t) - 1))))
   }
+  if (!is.null(t1c)) { s_n <- s_n + 1L; doc <- add_baseline_prevalent(doc, sprintf("Supplemental Table S%d. Most Prevalent Baseline Conditions and Medications (Characterization)", s_n), 2) }
   if (use_cif) {
-    for (hh in setdiff(cif_horizons, intersect(c(30, 365, 1095, 1825), cif_horizons))) {   # horizons not already in the main text (90 days)
+    # Depression is not in the main text: all windows, supplement only.
+    for (oid in SUPP_IDS) {
+      if (!any(cif$outcome_id == oid)) next
       s_n <- s_n + 1L
-      doc <- add_doc_heading(doc, sprintf("Supplemental Table S%d. Cumulative Incidence of Outcomes Within %s (IPCW)", s_n, HORIZON_DAYS_LABEL[[as.character(hh)]]), level = 2, heading_env = h)
-      doc <- add_doc_caption(doc, "", cif_cap)
-      ti <- build_cif_table(cif, ci_outcome_all, cohort_names, TARGET_IDS, hh)
-      doc <- flextable::body_add_flextable(doc, build_generic_table(ti, col_widths = c(1.6, rep(1.0, ncol(ti) - 1))))
+      doc <- add_doc_heading(doc, sprintf("Supplemental Table S%d. %s: Cumulative Incidence by Time Window and Index Procedure Type", s_n, oname(oid)), level = 2, heading_env = h)
+      doc <- add_doc_caption(doc, "", paste0(cif_cap, wcap))
+      ti <- build_cif_outcome_table(cif, ci_outcome_all, cohort_names, TARGET_IDS, oid, win_all)
+      doc <- flextable::body_add_flextable(doc, build_generic_table(ti, col_widths = c(1.1, rep(1.1, ncol(ti) - 1))))
     }
-    for (hh in cif_horizons) {
+    # Competing event: died without the outcome, by outcome (perioperative complications at 30 days only).
+    s_n <- s_n + 1L
+    doc <- add_doc_heading(doc, sprintf("Supplemental Table S%d. Perioperative Complications: Died Without the Outcome Within 30 Days (IPCW)", s_n), level = 2, heading_env = h)
+    doc <- add_doc_caption(doc, "", "Competing event: cumulative proportion who died without having the outcome within 30 days, with the same weighting and population as the corresponding cumulative incidence. '<5 deaths' = suppressed small count.")
+    ti <- build_cif_table(cif, ci_outcome_all, cohort_names, TARGET_IDS, 30, value = "died_without", outcome_ids = PERIOP_IDS)
+    doc <- flextable::body_add_flextable(doc, build_generic_table(ti, col_widths = c(1.6, rep(1.0, ncol(ti) - 1))))
+    for (oid in setdiff(c(LONGTERM_IDS, SUPP_IDS), MORTALITY_OUTCOME_ID)) {
+      if (!any(cif$outcome_id == oid)) next
       s_n <- s_n + 1L
-      doc <- add_doc_heading(doc, sprintf("Supplemental Table S%d. Died Without the Outcome Within %s (IPCW)", s_n, HORIZON_DAYS_LABEL[[as.character(hh)]]), level = 2, heading_env = h)
-      doc <- add_doc_caption(doc, "", paste("Competing event: cumulative proportion who died without having the outcome, with the same weighting and population as the cumulative incidence table.",
-        "Together with that table, the remainder of each group is alive and outcome-free. '<5 deaths' = suppressed small count."))
-      ti <- build_cif_table(cif, ci_outcome_all, cohort_names, TARGET_IDS, hh, value = "died_without")
-      doc <- flextable::body_add_flextable(doc, build_generic_table(ti, col_widths = c(1.6, rep(1.0, ncol(ti) - 1))))
+      doc <- add_doc_heading(doc, sprintf("Supplemental Table S%d. %s: Died Without the Outcome by Time Window (IPCW)", s_n, oname(oid)), level = 2, heading_env = h)
+      doc <- add_doc_caption(doc, "", paste("Competing event: cumulative proportion who died without having the outcome, with the same weighting and population as the corresponding cumulative incidence table. '<5 deaths' = suppressed small count."))
+      ti <- build_cif_outcome_table(cif, ci_outcome_all, cohort_names, TARGET_IDS, oid, win_all, value = "died_without")
+      doc <- flextable::body_add_flextable(doc, build_generic_table(ti, col_widths = c(1.1, rep(1.1, ncol(ti) - 1))))
     }
     s_n <- s_n + 1L
     doc <- add_doc_heading(doc, sprintf("Supplemental Table S%d. All Outcomes: Weighted Versus Cohort-Based Estimates (All LER)", s_n), level = 2, heading_env = h)
-    doc <- add_doc_caption(doc, "", "Same columns as the headline comparison table, for every outcome and horizon.")
-    cmp_all <- build_estimator_comparison(cif, ci_summary, ci_outcome_all, ci_tar, intersect(c(365, 1095, 1825), cif_horizons), TARGET_IDS[1], key_only = FALSE)
+    doc <- add_doc_caption(doc, "", "Same columns as the long-term comparison table, for every outcome: perioperative complications at 30 days, the others at 1, 3 and 5 years.")
+    cmp_all <- rbind(build_estimator_comparison(cif, ci_summary, ci_outcome_all, ci_tar, 30, TARGET_IDS[1], outcome_ids = PERIOP_IDS),
+                     build_estimator_comparison(cif, ci_summary, ci_outcome_all, ci_tar, intersect(c(365, 1095, 1825), cif_horizons), TARGET_IDS[1], outcome_ids = c(LONGTERM_IDS, SUPP_IDS)))
     doc <- flextable::body_add_flextable(doc, build_generic_table(cmp_all, col_widths = c(1.5, 0.7, 1.4, 1.5, 1.6)))
     if (!is.null(cif_diag)) {
       s_n <- s_n + 1L
@@ -487,17 +545,19 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   cb_prefix <- if (use_cif) "Cohort-Based Comparison: " else ""
   if (cohort_est) {
     # In-house cohort-based tables (all deaths counted); replace the CohortIncidence ones.
-    for (hh in intersect(c(30, 90, 365, 1095, 1825), cif_horizons)) {
+    cb_cap <- paste("Complete-case cohort (patients with at least 1 year of follow-up for windows up to 1 year, or at least the window for 3 and 5 years, or who died within it): cumulative proportion with the outcome, percent (95% bootstrap CI) [N = patients at risk]. All deaths counted from the death table. Not the primary analysis. '<5 events' = suppressed small count.")
+    s_n <- s_n + 1L
+    doc <- add_doc_heading(doc, sprintf("Supplemental Table S%d. Cohort-Based Comparison: Perioperative Complications Within 30 Days", s_n), level = 2, heading_env = h)
+    doc <- add_doc_caption(doc, "", cb_cap)
+    ti <- build_cif_table(cif, ci_outcome_all, cohort_names, TARGET_IDS, 30, estimator = "cohort", outcome_ids = PERIOP_IDS)
+    doc <- flextable::body_add_flextable(doc, build_generic_table(ti, col_widths = c(1.6, rep(1.0, ncol(ti) - 1))))
+    for (oid in c(LONGTERM_IDS, SUPP_IDS)) {
+      if (!any(cif$outcome_id == oid & cif$estimator == "cohort")) next
       s_n <- s_n + 1L
-      doc <- add_doc_heading(doc, sprintf("Supplemental Table S%d. Cohort-Based Comparison: Outcomes Within %s", s_n, HORIZON_DAYS_LABEL[[as.character(hh)]]), level = 2, heading_env = h)
-      doc <- add_doc_caption(doc, "", paste("Complete-case cohort (patients with at least", if (hh <= 365) "1 year" else HORIZON_DAYS_LABEL[[as.character(hh)]], "of follow-up, or who died within it), cumulative proportion with the outcome, percent (95% bootstrap CI) [N = patients at risk]. All deaths counted from the death table. Not the primary analysis. '<5 events' = suppressed small count."))
-      ti <- build_cif_table(cif, ci_outcome_all, cohort_names, TARGET_IDS, hh, estimator = "cohort")
-      doc <- flextable::body_add_flextable(doc, build_generic_table(ti, col_widths = c(1.6, rep(1.0, ncol(ti) - 1))))
-      s_n <- s_n + 1L
-      doc <- add_doc_heading(doc, sprintf("Supplemental Table S%d. Cohort-Based Comparison: Died Without the Outcome Within %s", s_n, HORIZON_DAYS_LABEL[[as.character(hh)]]), level = 2, heading_env = h)
-      doc <- add_doc_caption(doc, "", "Same cohort as the preceding table: patients who died (any recorded date) within the window without a recorded outcome. Outcomes are recorded only during observation, so a patient who died after leaving the system is counted as dying without a recorded outcome. '<5 deaths' = suppressed small count.")
-      ti <- build_cif_table(cif, ci_outcome_all, cohort_names, TARGET_IDS, hh, value = "died_without", estimator = "cohort")
-      doc <- flextable::body_add_flextable(doc, build_generic_table(ti, col_widths = c(1.6, rep(1.0, ncol(ti) - 1))))
+      doc <- add_doc_heading(doc, sprintf("Supplemental Table S%d. Cohort-Based Comparison: %s by Time Window", s_n, oname(oid)), level = 2, heading_env = h)
+      doc <- add_doc_caption(doc, "", cb_cap)
+      ti <- build_cif_outcome_table(cif, ci_outcome_all, cohort_names, TARGET_IDS, oid, win_all, estimator = "cohort")
+      doc <- flextable::body_add_flextable(doc, build_generic_table(ti, col_widths = c(1.1, rep(1.1, ncol(ti) - 1))))
     }
     cb_horizons <- numeric(0)     # CohortIncidence tables are not repeated
   }

@@ -693,11 +693,12 @@ HORIZON_DAYS_LABEL <- c(`30` = "30 Days", `90` = "90 Days", `365` = "1 Year", `1
 
 #' @param value "outcome" = cumulative incidence of the outcome; "died_without" = died without the outcome (competing).
 #' @param estimator "ipcw" (covariate weights) or "km" (no covariates; Aalen-Johansen).
-build_cif_table <- function(cif, outcome_def, cohort_names, target_ids, horizon, value = c("outcome", "died_without"), estimator = "ipcw") {
+build_cif_table <- function(cif, outcome_def, cohort_names, target_ids, horizon, value = c("outcome", "died_without"), estimator = "ipcw", outcome_ids = NULL) {
   value <- match.arg(value)
   lab <- stats::setNames(short_target_name(cohort_names$cohort_name), cohort_names$cohort_definition_id)
   od <- outcome_def[!duplicated(outcome_def$outcome_cohort_definition_id) & outcome_def$outcome_cohort_definition_id < COMPOSITE_ID_FLOOR, ]
   if (value == "died_without") od <- od[od$outcome_cohort_definition_id != MORTALITY_OUTCOME_ID, ]
+  if (!is.null(outcome_ids)) od <- od[match(outcome_ids, od$outcome_cohort_definition_id, nomatch = 0L), , drop = FALSE]   # keep the requested order
   out <- data.frame(Outcome = short_outcome_name(od$outcome_name), stringsAsFactors = FALSE)
   for (t in target_ids) {
     cells <- vapply(od$outcome_cohort_definition_id, function(oid) {
@@ -722,9 +723,10 @@ build_cif_table <- function(cif, outcome_def, cohort_names, target_ids, horizon,
 #' Comparison of the three estimators for the all-LER group: IPCW (primary), covariate-free Aalen-Johansen, and the
 #' cohort-based CohortIncidence tables (complete case among patients with that much follow-up). `key_only` keeps four
 #' headline outcomes for the main text.
-build_estimator_comparison <- function(cif, ci_summary, outcome_def, ci_tar, horizons, all_id, key_only = TRUE) {
+build_estimator_comparison <- function(cif, ci_summary, outcome_def, ci_tar, horizons, all_id, key_only = TRUE, outcome_ids = NULL) {
   od <- outcome_def[!duplicated(outcome_def$outcome_cohort_definition_id) & outcome_def$outcome_cohort_definition_id < COMPOSITE_ID_FLOOR, ]
-  if (key_only) od <- od[od$outcome_cohort_definition_id %in% c(MORTALITY_OUTCOME_ID, 9100317, 9100319, 9100320), ]
+  if (!is.null(outcome_ids)) od <- od[match(outcome_ids, od$outcome_cohort_definition_id, nomatch = 0L), , drop = FALSE]
+  else if (key_only) od <- od[od$outcome_cohort_definition_id %in% c(MORTALITY_OUTCOME_ID, 9100317, 9100319, 9100320), ]
   rows <- list()
   for (i in seq_len(nrow(od))) for (h in horizons) {
     oid <- od$outcome_cohort_definition_id[i]
@@ -765,4 +767,139 @@ build_cif_diagnostics_table <- function(diag) {
              `Weight median` = sprintf("%.2f", d$weight_median), `Weight 99th pct` = sprintf("%.2f", d$weight_p99),
              `Weight max` = sprintf("%.2f", d$weight_max), `Effective sample size` = sprintf("%.0f", d$effective_sample_size),
              stringsAsFactors = FALSE, check.names = FALSE)
+}
+
+# -- Outcome grouping for the report (study-team decision 2026-11-21) -----------------------------------------------------------
+# Tables are organised BY OUTCOME (rows = time windows, columns = index procedure type), not by date.
+#   PERIOP_IDS    perioperative complications: reported at 30 days ONLY
+#   LONGTERM_IDS  limb / patient-centered / survival outcomes and readmission: reported at 30 d, 90 d, 1, 3 and 5 years
+#   SUPP_IDS      not in the main text (depression): all windows, supplement only
+PERIOP_IDS   <- c(9100311, 9100312, 9100313, 9100314, 9100315, 9100316)   # MI, stroke, heart failure, VTE, SSI, wound dehiscence
+LONGTERM_IDS <- c(9100317, 9100318, 9100322, 9100323, 9100319, 9100320, 9100310)   # major amp, minor amp, chronic pain, impaired ambulation, repeat LER, readmission, death
+SUPP_IDS     <- c(9100321)                                                   # depression
+OUTCOME_WINDOWS <- c(30, 90, 365, 1095, 1825)
+
+#' One outcome across time windows: rows = windows, columns = index procedure types, cell = cumulative incidence percent (95% CI) [N].
+build_cif_outcome_table <- function(cif, outcome_def, cohort_names, target_ids, outcome_id, windows = OUTCOME_WINDOWS,
+                                    value = c("outcome", "died_without"), estimator = "ipcw") {
+  value <- match.arg(value)
+  windows <- intersect(windows, unique(cif$horizon_days))
+  lab <- stats::setNames(short_target_name(cohort_names$cohort_name), cohort_names$cohort_definition_id)
+  out <- data.frame(Window = sub(" Days", " days", sub(" Year", " year", HORIZON_DAYS_LABEL[as.character(windows)])), stringsAsFactors = FALSE)
+  for (t in target_ids) {
+    out[[lab[as.character(t)]]] <- vapply(windows, function(w) {
+      r <- cif[cif$type_id == t & cif$outcome_id == outcome_id & cif$horizon_days == w & cif$estimator == estimator, ]
+      if (nrow(r) == 0L) return("NA")
+      n <- r$persons_in_population[1]
+      if (n < 0) return(sprintf("<%d patients", SMALL_CELL_THRESHOLD))
+      if (value == "outcome") {
+        if (r$events_outcome_observed[1] < 0) return(sprintf("<%d events / N=%s", SMALL_CELL_THRESHOLD, suppress_display(n)))
+        s <- .pct_ci(r$cif_outcome[1], r$cif_outcome_lcl[1], r$cif_outcome_ucl[1])
+      } else {
+        if (r$events_death_observed[1] < 0) return(sprintf("<%d deaths / N=%s", SMALL_CELL_THRESHOLD, suppress_display(n)))
+        s <- .pct_ci(r$cif_death_without_outcome[1], r$cif_death_without_outcome_lcl[1], r$cif_death_without_outcome_ucl[1])
+      }
+      if (is.na(s)) "NA" else sprintf("%s [N=%s]", s, suppress_display(n))
+    }, character(1))
+  }
+  out
+}
+
+#' Length of stay of the index hospitalization by index type (agg_index_los.csv, extract_index_los.R): median (IQR), mean, 90th percentile,
+#' same-day / >= 7 d / >= 14 d counts, days from the procedure to discharge. Counts below the threshold arrive as -5 (already complementary-suppressed).
+build_los_table <- function(los, cohort_names, target_ids) {
+  lab <- stats::setNames(short_target_name(cohort_names$cohort_name), cohort_names$cohort_definition_id)
+  rows <- c("Patients (N)", "With an inpatient stay containing the index date, n (%)", "Length of stay, days from admission to discharge:",
+            "   Median (25th to 75th percentile)", "   Mean", "   90th percentile",
+            "   Same-day stay (0 days), n (% of stays)", "   7 days or more, n (% of stays)", "   14 days or more, n (% of stays)",
+            "Days from the index procedure to discharge: median (25th to 75th percentile)")
+  out <- data.frame(Row = rows, stringsAsFactors = FALSE)
+  f1 <- function(x) if (is.na(x)) "n/r" else sprintf("%.1f", x)
+  for (t in target_ids) {
+    r <- los[los$group == t, ]
+    if (nrow(r) == 0L) { out[[lab[as.character(t)]]] <- rep("NA", length(rows)); next }
+    npat <- r$n_patients[1]; nst <- r$n_inpatient_stay[1]
+    out[[lab[as.character(t)]]] <- c(
+      suppress_display(npat),
+      .cnt_pct(nst, npat),
+      "",
+      if (is.na(r$los_median_days[1])) "n/r" else sprintf("%s (%s to %s)", f1(r$los_median_days[1]), f1(r$los_p25_days[1]), f1(r$los_p75_days[1])),
+      f1(r$mean_los_days[1]), f1(r$los_p90_days[1]),
+      .cnt_pct(r$n_los_0_days[1], nst), .cnt_pct(r$n_los_7_or_more_days[1], nst), .cnt_pct(r$n_los_14_or_more_days[1], nst),
+      if (is.na(r$post_median_days[1])) "n/r" else sprintf("%s (%s to %s)", f1(r$post_median_days[1]), f1(r$post_p25_days[1]), f1(r$post_p75_days[1])))
+  }
+  out
+}
+
+# -- Table 1 (curated), non-home discharge and discharge disposition ---------------------------------------------------------------------
+#' Curated Table 1 from agg_table1.csv (extract_table1.R): age, sex, race, ethnicity as in pad-amp-nhd-val, plus diabetes, ESRD, CAD and CLTI presentation.
+build_table1_curated <- function(t1, cohort_names, target_ids) {
+  lab <- stats::setNames(short_target_name(cohort_names$cohort_name), cohort_names$cohort_definition_id)
+  g <- function(t) t1[t1$group == t, ]
+  v <- function(r, col) if (nrow(r) == 0L || !col %in% names(r)) NA_real_ else suppressWarnings(as.numeric(r[[col]][1]))
+  any_pos <- function(col) any(vapply(target_ids, function(t) { x <- v(g(t), col); !is.na(x) && x != 0 }, logical(1)))   # a row is shown if any group has a non-zero (or suppressed) value
+  def <- list(
+    list("Patients (N)", NULL, "n"),
+    list("Age, median (IQR), years", NULL, "age"),
+    list("Sex", NULL, "hdr"), list("   Male", "n_male", "cnt"), list("   Female", "n_female", "cnt"), list("   Other / not recorded", "n_sex_other", "cnt_opt"),
+    list("Race", NULL, "hdr"), list("   White", "n_race_white", "cnt"), list("   Black or African American", "n_race_black", "cnt"),
+    list("   Asian, American Indian or Alaska Native, or other", "n_race_other", "cnt"), list("   Race not recorded", "n_race_unrecorded", "cnt_opt"),
+    list("Ethnicity", NULL, "hdr"), list("   Hispanic or Latino", "n_eth_hispanic", "cnt"), list("   Not Hispanic or Latino", "n_eth_not_hispanic", "cnt"),
+    list("   Ethnicity not recorded", "n_eth_unrecorded", "cnt_opt"),
+    list("Comorbidities (recorded on or before the index date)", NULL, "hdr"),
+    list("   Diabetes mellitus", "n_diabetes", "cnt"), list("   End-stage renal disease / dialysis dependence", "n_esrd", "cnt"),
+    list("   Coronary artery disease", "n_cad", "cnt"),
+    list("CLTI presentation (365 days before to index date; not mutually exclusive)", NULL, "hdr"),
+    list("   Tissue loss (ischemic ulcer or gangrene)", "n_tissue_loss", "cnt"), list("   Ischemic rest pain", "n_rest_pain", "cnt"))
+  keep <- vapply(def, function(d) d[[3]] != "cnt_opt" || any_pos(d[[2]]), logical(1))
+  def <- def[keep]
+  out <- data.frame(Characteristic = vapply(def, function(d) d[[1]], character(1)), stringsAsFactors = FALSE)
+  for (t in target_ids) {
+    r <- g(t); N <- v(r, "n_patients")
+    out[[lab[as.character(t)]]] <- vapply(def, function(d) {
+      switch(d[[3]],
+        n = suppress_display(N),
+        age = { m <- v(r, "age_median"); if (is.na(m)) "n/r" else sprintf("%d (%d-%d)", as.integer(floor(m)), as.integer(floor(v(r, "age_p25"))), as.integer(floor(v(r, "age_p75")))) },
+        hdr = "",
+        .cnt_pct(v(r, d[[2]]), N))
+    }, character(1))
+  }
+  out
+}
+
+#' Wilson 95% interval for a proportion x / n (used for non-home discharge, which is a proportion at discharge, not a time-to-event estimate).
+.wilson <- function(x, n, z = 1.96) {
+  p <- x / n; den <- 1 + z^2 / n
+  c(center = p, lcl = (p + z^2 / (2 * n) - z * sqrt(p * (1 - p) / n + z^2 / (4 * n^2))) / den,
+    ucl = (p + z^2 / (2 * n) + z * sqrt(p * (1 - p) / n + z^2 / (4 * n^2))) / den)
+}
+#' Non-home discharge rows for the 30-day perioperative table (same cell format): percent (Wilson 95% CI) [N = patients with a known disposition].
+periop_nhd_rows <- function(disp, cohort_names, target_ids, col_names) {
+  cell <- function(t, alive) {
+    r <- disp[disp$group == t, ]; if (nrow(r) == 0L) return("NA")
+    known <- r$n_known_disposition[1]; x <- if (alive) r$n_nonhome_alive[1] else r$n_nonhome[1]
+    den <- if (alive) { e <- r$n_expired[1]; if (known < 0 || e < 0) NA_real_ else known - e } else known
+    if (is.na(den) || den < 0) return("n/a")
+    if (den < SMALL_CELL_THRESHOLD) return(sprintf("<%d patients", SMALL_CELL_THRESHOLD))
+    if (x < 0) return(sprintf("<%d events / N=%s", SMALL_CELL_THRESHOLD, suppress_display(den)))
+    w <- .wilson(x, den); sprintf("%.1f%% (%.1f-%.1f) [N=%s]", 100 * w[["center"]], 100 * w[["lcl"]], 100 * w[["ucl"]], suppress_display(den))
+  }
+  rows <- data.frame(Outcome = c("Non-home discharge (index hospitalization)", "Non-home discharge, among patients discharged alive"), stringsAsFactors = FALSE)
+  for (i in seq_along(target_ids)) rows[[col_names[i]]] <- c(cell(target_ids[i], FALSE), cell(target_ids[i], TRUE))
+  rows
+}
+#' Discharge disposition of the index hospitalization (agg_index_disposition.csv).
+build_disposition_table <- function(disp, cohort_names, target_ids) {
+  lab <- stats::setNames(short_target_name(cohort_names$cohort_name), cohort_names$cohort_definition_id)
+  rows <- c("Patients with an inpatient stay containing the index date (N)", "Disposition recorded (known), n (% of stays)",
+            "   Home (including home health), n (% of known)", "   Non-home, n (% of known)", "      of which died during the stay, n (% of non-home)",
+            "      of which discharged alive to a facility or other non-home setting, n (% of non-home)")
+  out <- data.frame(Row = rows, stringsAsFactors = FALSE)
+  for (t in target_ids) {
+    r <- disp[disp$group == t, ]
+    if (nrow(r) == 0L) { out[[lab[as.character(t)]]] <- rep("NA", length(rows)); next }
+    st <- r$n_inpatient_stay[1]; kn <- r$n_known_disposition[1]; nh <- r$n_nonhome[1]
+    out[[lab[as.character(t)]]] <- c(suppress_display(st), .cnt_pct(kn, st), .cnt_pct(r$n_home[1], kn), .cnt_pct(nh, kn), .cnt_pct(r$n_expired[1], nh), .cnt_pct(r$n_nonhome_alive[1], nh))
+  }
+  out
 }
