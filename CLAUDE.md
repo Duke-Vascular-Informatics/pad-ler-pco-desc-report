@@ -25,6 +25,7 @@ Shared baseline (applies first):
   CV mortality, wound healing, functional-status decline, return to work, non-home
   discharge, related/unrelated readmission.
 - Supplemental "Phenotype Definitions and Validation Status" table + a limitation bullet appear when the export has `agg_phenotype_status.csv`; chart-review PPV/sensitivity fill in when `agg_pco_validation.csv` is present (config carries phenotype version + fingerprint).
+- **Dashboard:** `UpdateDashboard.R` (VS Code: Run Source) finds the newest archive in `prcc_data/` (then `export_data/`) by the run timestamp in its name, extracts to `reports/dashboard/export_<run>/` and builds `reports/dashboard/pco_outcomes_dashboard.html` via `R/build_dashboard.R` + `inst/dashboard/dashboard_template.html` (base R, no database; shows subgroups when the export has `agg_cif_subgroups.csv`).
 - Table 2 comorbidity/medication rows are the most prevalent groups in the all-LER cohort,
   not a curated clinical list. Curate before manuscript use.
 - Never present a render from the synthetic CDM as a result; `GenerateReport.R` prints a

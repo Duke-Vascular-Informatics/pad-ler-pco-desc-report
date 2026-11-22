@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Outcomes After Revascularization for CLTI — Duke OMOP Explorer</title>
+<style>
+  :root{--navy:#00316B;--teal:#1A7F86;--amber:#D98A1C;--gray:#8A94A6;--ink:#1F2733;--muted:#5B6575;--line:#E3E7ED;--tint:#EEF2F8;--surface:#FFFFFF;}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:Calibri,"Segoe UI",Arial,sans-serif;color:var(--ink);background:#F6F8FB}
+  header{background:var(--navy);color:#fff;padding:18px 32px}
+  header h1{margin:0;font-size:24px;font-weight:700}
+  header p{margin:4px 0 0;font-size:14px;opacity:.85}
+  main{max-width:1280px;margin:0 auto;padding:20px 32px 40px}
+  .filters{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-end;background:#fff;border-radius:10px;padding:14px 18px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+  .filters label.h{display:block;font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px}
+  select{font:inherit;font-size:15px;padding:6px 10px;border:1px solid #C9CFD9;border-radius:6px;min-width:280px;background:#fff}
+  .seg{display:inline-flex;border:1px solid #C9CFD9;border-radius:6px;overflow:hidden}
+  .seg button{font:inherit;font-size:14px;border:0;background:#fff;padding:7px 12px;cursor:pointer;color:var(--ink)}
+  .seg button+button{border-left:1px solid #C9CFD9}
+  .seg button.on{background:var(--navy);color:#fff}
+  .chk{display:flex;gap:12px;font-size:14px}
+  .chk label{display:flex;align-items:center;gap:6px;cursor:pointer}
+  .sw{display:inline-block;width:12px;height:12px;border-radius:3px}
+  .grid{display:grid;grid-template-columns:1.6fr 1fr;gap:18px;margin-top:18px}
+  .card{background:#fff;border-radius:10px;padding:16px 18px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+  .card h2{margin:0 0 2px;font-size:17px;color:var(--navy)}
+  .card .sub{font-size:13px;color:var(--muted);margin-bottom:6px}
+  svg text{font-family:inherit}
+  .tip{position:fixed;pointer-events:none;background:#fff;border:1px solid #C9CFD9;border-radius:8px;padding:8px 10px;font-size:13px;box-shadow:0 4px 12px rgba(0,0,0,.12);display:none;z-index:10;min-width:200px}
+  .tip b{color:var(--navy)}
+  .tip .r{display:flex;align-items:center;gap:6px;margin-top:3px}
+  .legend{display:flex;gap:16px;font-size:13px;color:var(--muted);margin-top:4px;flex-wrap:wrap}
+  .legend span{display:flex;align-items:center;gap:6px}
+  table{border-collapse:collapse;width:100%;font-size:13px}
+  th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right}
+  th:first-child,td:first-child{text-align:left}
+  th{color:var(--muted);font-weight:700}
+  .note{font-size:12px;color:var(--muted);margin-top:14px;line-height:1.45}
+  .tbtn{font:inherit;font-size:13px;background:none;border:1px solid #C9CFD9;border-radius:6px;padding:4px 10px;cursor:pointer;color:var(--navy);float:right}
+  .kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:6px}
+  .kpi{background:var(--tint);border-radius:8px;padding:10px 12px}
+  .kpi .v{font-size:26px;font-weight:700;color:var(--navy)}
+  .kpi .l{font-size:12px;color:var(--muted)}
+  .banner{background:#FFF4E0;border:1px solid #F0D3A1;color:#6B4A10;border-radius:8px;padding:8px 12px;font-size:13px;margin-top:12px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Outcomes after first revascularization for CLTI</h1>
+  <p>__SUBTITLE__</p>
+</header>
+<main>
+  <div class="filters">
+    <div><label class="h" for="outcome">Outcome</label><select id="outcome"></select></div>
+    <div><label class="h">Estimator</label><div class="seg" id="est"></div></div>
+    <div><label class="h" for="subgroup">Patients</label><select id="subgroup" style="min-width:200px"></select></div>
+    <div><label class="h">Procedure group</label><div class="chk" id="groups"></div></div>
+  </div>
+  <div class="banner" id="sgnote" style="display:none;background:#EEF2F8;border-color:#C9CFD9;color:#1F2733"></div>
+  <div class="banner">Preliminary: outcomes are coded events (phenotype version P0, not yet chart-validated). Group differences are unadjusted and reflect case mix.</div>
+  <div class="grid">
+    <div class="card">
+      <button class="tbtn" id="tblbtn">Show table</button>
+      <h2 id="t1">Cumulative incidence over time</h2>
+      <div class="sub" id="s1"></div>
+      <div id="chart1"></div>
+      <div class="legend" id="leg1"></div>
+      <div id="tbl" style="display:none;margin-top:10px"></div>
+    </div>
+    <div class="card">
+      <h2>How you count changes the answer</h2>
+      <div class="sub" id="s2"></div>
+      <div id="chart2"></div>
+      <div class="legend" id="leg2"></div>
+      <div class="kpis" id="kpis"></div>
+    </div>
+  </div>
+  <div class="card" style="margin-top:18px">
+    <h2>Where patients are at each horizon</h2>
+    <div class="sub" id="s3"></div>
+    <div id="chart3"></div>
+    <div class="legend" id="leg3"></div>
+  </div>
+  <div class="note">
+    <b>Methods.</b> IPCW = cumulative incidence with death as a competing event and inverse-probability-of-censoring weights for loss to follow-up (primary).
+    Aalen-Johansen = the same competing-risk estimator without covariates in the censoring model. Complete-case = patients with at least that much follow-up or who died, events ÷ patients (the shortcut a simple local query takes).
+    Each horizon uses patients indexed early enough to be observable to it, so N falls with the horizon. New-onset outcomes exclude patients with a prior occurrence, so N differs by outcome.
+    Cells with fewer than 5 events are suppressed. Mortality assumes complete death capture to 2026-09-30 and is not weighted.
+  </div>
+</main>
+<div class="tip" id="tip"></div>
+<script>
+const ALL = __DATA__;
+const SGL = {all:"All patients",age65:"Age 65 or older",female:"Female",diabetes:"Diabetes",esrd:"Dialysis-dependent ESRD"};
+const OUT = {10:"All-cause mortality",17:"Major amputation",18:"Minor amputation",19:"Repeat revascularization",20:"Inpatient readmission",22:"Chronic pain (new diagnosis)",23:"Impaired ambulation (coded)",21:"Depression (new diagnosis)",11:"Myocardial infarction",12:"Stroke",13:"Heart failure",14:"Venous thromboembolism",15:"Surgical site infection",16:"Wound dehiscence"};
+const GRP = {1:{n:"All patients",c:"#5B6575",d:"6 4"},2:{n:"Open",c:"#1A7F86"},3:{n:"Endovascular",c:"#00316B"},4:{n:"Hybrid",c:"#D98A1C"},5:{n:"Unspecified",c:"#8A94A6",d:"2 3"}};
+const EST = {ipcw:{n:"IPCW (primary)",c:"#00316B"},km:{n:"Aalen-Johansen",c:"#1A7F86"},cohort:{n:"Complete-case",c:"#8A94A6"}};
+const HZ = [30,90,365,1095,1825], HL = {30:"30 d",90:"90 d",365:"1 y",1095:"3 y",1825:"5 y"};
+const S = {outcome:17, est:"ipcw", groups:new Set([2,3,4]), cmpGroup:1, sg:"all"};
+const idx = {}; Object.entries(ALL).forEach(([sg,rows])=>rows.forEach(r=>{idx[sg+"|"+r.slice(0,4).join("|")]=r;}));
+const get=(g,o,h,e,sg)=>idx[[sg||S.sg,g,o,h,e].join("|")];
+const fmt=v=>v==null?"<5 events":v.toFixed(1)+"%";
+const tip=document.getElementById("tip");
+function showTip(ev,html){tip.innerHTML=html;tip.style.display="block";const x=Math.min(ev.clientX+14,innerWidth-260);tip.style.left=x+"px";tip.style.top=(ev.clientY+14)+"px";}
+function hideTip(){tip.style.display="none";}
+const NS="http://www.w3.org/2000/svg";
+function el(t,a,p){const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);if(p)p.appendChild(e);return e;}
+
+// ---- controls
+const sel=document.getElementById("outcome");
+[["Long-term outcomes",[10,17,18,19,20,22,23,21]],["30-day perioperative complications",[11,12,13,14,15,16]]].forEach(([lab,ids])=>{
+  const og=document.createElement("optgroup");og.label=lab;ids.forEach(i=>{const o=document.createElement("option");o.value=i;o.textContent=OUT[i];og.appendChild(o);});sel.appendChild(og);});
+sel.value=S.outcome; sel.onchange=()=>{S.outcome=+sel.value;render();};
+const sgs=document.getElementById("subgroup");
+Object.entries(SGL).forEach(([k,v])=>{const o=document.createElement("option");o.value=k;o.textContent=v+(ALL[k]?"":" (not in this export)");o.disabled=!ALL[k];sgs.appendChild(o);});
+sgs.value="all"; sgs.onchange=()=>{S.sg=sgs.value;render();};
+const est=document.getElementById("est");
+Object.entries(EST).forEach(([k,v])=>{const b=document.createElement("button");b.textContent=v.n;b.dataset.k=k;b.onclick=()=>{S.est=k;render();};est.appendChild(b);});
+const gw=document.getElementById("groups");
+Object.entries(GRP).forEach(([k,v])=>{const l=document.createElement("label");const c=document.createElement("input");c.type="checkbox";c.checked=S.groups.has(+k);
+  c.onchange=()=>{c.checked?S.groups.add(+k):S.groups.delete(+k);render();};l.appendChild(c);
+  const s=document.createElement("span");s.className="sw";s.style.background=v.c;l.appendChild(s);l.append(v.n);gw.appendChild(l);});
+document.getElementById("tblbtn").onclick=()=>{const t=document.getElementById("tbl");const on=t.style.display==="none";t.style.display=on?"block":"none";document.getElementById("tblbtn").textContent=on?"Hide table":"Show table";};
+
+// ---- generic line chart
+function lineChart(host,series,opts){
+  host.innerHTML="";const W=host.clientWidth||700,H=opts.h||340,m={l:46,r:64,t:14,b:34};
+  const svg=el("svg",{width:W,height:H,viewBox:`0 0 ${W} ${H}`},host);
+  const vals=series.flatMap(s=>s.pts.flatMap(p=>[p.u??p.v,p.v]).filter(v=>v!=null));
+  let ymax=Math.max(10,...vals);ymax=Math.ceil(ymax/10)*10;
+  const x=i=>m.l+i*(W-m.l-m.r)/(HZ.length-1), y=v=>H-m.b-(v/ymax)*(H-m.t-m.b);
+  const step=ymax<=20?5:ymax<=50?10:20;
+  for(let v=0;v<=ymax;v+=step){el("line",{x1:m.l,x2:W-m.r,y1:y(v),y2:y(v),stroke:"#E3E7ED","stroke-width":1},svg);
+    const t=el("text",{x:m.l-8,y:y(v)+4,"text-anchor":"end","font-size":12,fill:"#5B6575"},svg);t.textContent=v+"%";}
+  HZ.forEach((h,i)=>{const t=el("text",{x:x(i),y:H-10,"text-anchor":"middle","font-size":12,fill:"#5B6575"},svg);t.textContent=HL[h];});
+  series.forEach(s=>{
+    // CI band
+    const seg=s.pts.map((p,i)=>({...p,i})).filter(p=>p.v!=null&&p.l!=null);
+    if(opts.band&&seg.length>1){const d="M"+seg.map(p=>`${x(p.i)},${y(p.u)}`).join("L")+"L"+seg.slice().reverse().map(p=>`${x(p.i)},${y(p.l)}`).join("L")+"Z";
+      el("path",{d,fill:s.c,opacity:.10},svg);}
+    let d="",pen=false;s.pts.forEach((p,i)=>{if(p.v==null){pen=false;return;}d+=(pen?"L":"M")+x(i)+","+y(p.v);pen=true;});
+    el("path",{d,fill:"none",stroke:s.c,"stroke-width":2.5,"stroke-dasharray":s.d||"none","stroke-linejoin":"round"},svg);
+    s.pts.forEach((p,i)=>{if(p.v!=null)el("circle",{cx:x(i),cy:y(p.v),r:4.5,fill:s.c,stroke:"#fff","stroke-width":2},svg);});
+  });
+  if(opts.endLabels){const labs=[];series.forEach(s=>{const last=[...s.pts].reverse().findIndex(p=>p.v!=null);if(last<0)return;const i=s.pts.length-1-last;labs.push({x:x(i)+8,y:y(s.pts[i].v)+4,t:s.pts[i].v.toFixed(0)+"%",c:s.c});});
+    labs.sort((a,b)=>a.y-b.y);for(let k=1;k<labs.length;k++){if(labs[k].y-labs[k-1].y<14)labs[k].y=labs[k-1].y+14;}
+    labs.forEach(L=>{const t=el("text",{x:L.x,y:L.y,"font-size":12,"font-weight":700,fill:"#1F2733"},svg);t.textContent=L.t;el("rect",{x:L.x+26,y:L.y-8,width:8,height:8,rx:2,fill:L.c},svg);});}
+  // hover crosshair
+  const cross=el("line",{y1:m.t,y2:H-m.b,stroke:"#9AA3B2","stroke-width":1,"stroke-dasharray":"3 3",opacity:0},svg);
+  const hit=el("rect",{x:m.l-20,y:0,width:W-m.l-m.r+40,height:H,fill:"transparent"},svg);
+  hit.addEventListener("mousemove",ev=>{const r=svg.getBoundingClientRect();const px=ev.clientX-r.left;
+    const i=Math.max(0,Math.min(HZ.length-1,Math.round((px-m.l)/((W-m.l-m.r)/(HZ.length-1)))));
+    cross.setAttribute("x1",x(i));cross.setAttribute("x2",x(i));cross.setAttribute("opacity",1);
+    showTip(ev,`<b>${HL[HZ[i]]}</b>`+series.map(s=>{const p=s.pts[i];return `<div class="r"><span class="sw" style="background:${s.c}"></span>${s.n}: <b style="color:#1F2733">${fmt(p.v)}</b>${p.v!=null&&p.l!=null?` <span style="color:#5B6575">(${p.l.toFixed(1)}–${p.u.toFixed(1)})</span>`:""} <span style="color:#5B6575">N=${p.N??"–"}</span></div>`;}).join(""));});
+  hit.addEventListener("mouseleave",()=>{cross.setAttribute("opacity",0);hideTip();});
+}
+function legend(host,items){host.innerHTML=items.map(s=>`<span><svg width="22" height="10"><line x1="1" y1="5" x2="21" y2="5" stroke="${s.c}" stroke-width="3" stroke-dasharray="${s.d||"none"}"/></svg>${s.n}</span>`).join("");}
+
+function render(){
+  document.querySelectorAll("#est button").forEach(b=>b.classList.toggle("on",b.dataset.k===S.est));
+  const o=S.outcome, name=OUT[o];
+  // chart 1
+  const groups=[...S.groups].sort();
+  const ser=groups.map(g=>({n:GRP[g].n,c:GRP[g].c,d:GRP[g].d,pts:HZ.map(h=>{const r=get(g,o,h,S.est);return r?{v:r[6],l:r[7],u:r[8],N:r[4]}:{v:null};})}));
+  document.getElementById("t1").textContent=name+": cumulative incidence"+(S.sg==="all"?"":" · "+SGL[S.sg]);
+  const note=document.getElementById("sgnote");
+  if(S.sg==="all"){note.style.display="none";}else{note.style.display="block";note.textContent="Showing "+SGL[S.sg].toLowerCase()+" only. Weights come from the whole population; cells are suppressed when the subgroup or its complement has fewer than 5 events.";}
+  document.getElementById("s1").textContent=EST[S.est].n+(S.est==="cohort"?" · hover for values":" · shaded band = 95% bootstrap CI · hover for values");
+  lineChart(document.getElementById("chart1"),ser,{band:S.est!=="cohort",endLabels:true,h:340});
+  legend(document.getElementById("leg1"),ser);
+  // table
+  let t=`<table><tr><th>Group</th>${HZ.map(h=>`<th>${HL[h]}</th>`).join("")}</tr>`;
+  ser.forEach(s=>{t+=`<tr><td>${s.n}</td>${s.pts.map(p=>`<td>${fmt(p.v)}${p.N?`<br><span style="color:#5B6575">N=${p.N.toLocaleString()}</span>`:""}</td>`).join("")}</tr>`;});
+  document.getElementById("tbl").innerHTML=t+"</table>";
+  // chart 2: estimators, all patients
+  const g2=1;
+  const ser2=Object.entries(EST).map(([k,v])=>({n:v.n,c:v.c,d:k==="cohort"?"5 4":null,pts:HZ.map(h=>{const r=get(g2,o,h,k);return r?{v:r[6],l:r[7],u:r[8],N:r[4]}:{v:null};})}));
+  document.getElementById("s2").textContent=name+", "+(S.sg==="all"?"all patients":SGL[S.sg].toLowerCase())+": three ways to estimate the same rate";
+  lineChart(document.getElementById("chart2"),ser2,{band:false,endLabels:true,h:260});
+  legend(document.getElementById("leg2"),ser2);
+  const a=get(1,o,1825,"ipcw"),b=get(1,o,1825,"cohort");
+  const diff=(a&&b&&a[6]!=null&&b[6]!=null)?(b[6]-a[6]):null;
+  document.getElementById("kpis").innerHTML=`<div class="kpi"><div class="v">${a?fmt(a[6]):"–"}</div><div class="l">5-year, IPCW</div></div><div class="kpi"><div class="v" style="color:#5B6575">${b?fmt(b[6]):"–"}</div><div class="l">5-year, complete-case</div></div><div class="kpi"><div class="v" style="color:${diff==null?"#5B6575":"#1F2733"}">${diff==null?"–":(diff>0?"+":"")+diff.toFixed(1)}</div><div class="l">points, complete-case minus IPCW</div></div>`;
+  // chart 3: stacked bars per group at each horizon
+  const host=document.getElementById("chart3");host.innerHTML="";
+  const W=host.clientWidth||1200,rowH=26,gap=6;
+  const rows=[];groups.forEach(g=>HZ.forEach(h=>rows.push({g,h,r:get(g,o,h,S.est)})));
+  const H=rows.length*(rowH+gap)+groups.length*14+10,m={l:150,r:20};
+  const svg=el("svg",{width:W,height:H},host);let yy=4;
+  const colO=GRP[3].c, colD="#8A94A6", colN="#E3E7ED";
+  groups.forEach(g=>{const t=el("text",{x:0,y:yy+12,"font-size":13,"font-weight":700,fill:GRP[g].c==="#5B6575"?"#1F2733":GRP[g].c},svg);t.textContent=GRP[g].n;yy+=14;
+    HZ.forEach(h=>{const r=get(g,o,h,S.est);const lab=el("text",{x:m.l-10,y:yy+rowH/2+4,"text-anchor":"end","font-size":12,fill:"#5B6575"},svg);lab.textContent=HL[h];
+      const w=W-m.l-m.r;let x0=m.l;
+      if(!r||r[6]==null){const tt=el("text",{x:m.l+4,y:yy+rowH/2+4,"font-size":12,fill:"#5B6575"},svg);tt.textContent="suppressed (<5 events)";yy+=rowH+gap;return;}
+      const pO=r[6],pD=r[9]??0,pN=Math.max(0,100-pO-pD);
+      [[pO,"#00316B","with "+name.toLowerCase()],[pD,colD,"died without it"],[pN,colN,"alive, without it"]].forEach(([p,c,lb],k)=>{
+        const ww=w*p/100;if(ww<=0)return;const rc=el("rect",{x:x0+1,y:yy,width:Math.max(0,ww-2),height:rowH,rx:3,fill:c},svg);
+        rc.addEventListener("mousemove",ev=>showTip(ev,`<b>${GRP[g].n}, ${HL[h]}</b><div class="r">${lb}: <b style="color:#1F2733">${p.toFixed(1)}%</b></div><div class="r" style="color:#5B6575">N=${r[4].toLocaleString()}</div>`));
+        rc.addEventListener("mouseleave",hideTip);
+        if(ww>44){const tx=el("text",{x:x0+ww/2,y:yy+rowH/2+4,"text-anchor":"middle","font-size":12,"font-weight":700,fill:k===2?"#1F2733":"#fff"},svg);tx.textContent=p.toFixed(0)+"%";}
+        x0+=ww;});
+      yy+=rowH+gap;});
+    yy+=6;});
+  document.getElementById("s3").textContent=EST[S.est].n+" · each bar sums to 100% of patients at risk";
+  document.getElementById("leg3").innerHTML=`<span><span class="sw" style="background:#00316B"></span>Had the outcome</span><span><span class="sw" style="background:${colD}"></span>Died without it (competing event)</span><span><span class="sw" style="background:${colN};border:1px solid #C9CFD9"></span>Alive without it</span>`;
+}
+window.addEventListener("resize",render);
+render();
+</script>
+</body>
+</html>
