@@ -43,3 +43,7 @@ export_data/*
 *.zip
 
 .DS_Store
+
+# PRCC export drop folder (data never committed)
+prcc_data/*
+!prcc_data/README.md
