@@ -5,7 +5,7 @@
 #   Turns the suppressed cumulative-incidence tables written by R/extract_cumulative_incidence.R into a single HTML page that a
 #   clinician can open offline in any browser: pick an outcome, compare index procedure types over 30 days to 5 years with 95%
 #   bootstrap intervals, switch estimator (IPCW primary / Aalen-Johansen / complete-case) to see how the method changes the answer,
-#   restrict to a baseline subgroup (age >= 65, female, diabetes, dialysis-dependent ESRD) when the export carries
+#   compare complementary baseline groups side by side (under 65 vs 65 or older, male vs female, diabetes vs none, dialysis-dependent ESRD vs none) when the export carries
 #   agg_cif_subgroups.csv, and see at each horizon who had the outcome, died without it, or is alive without it.
 #
 # INPUTS   <input_dir>/agg_cif.csv              (required; same file the report repo reads)
@@ -71,10 +71,10 @@ build_dashboard <- function(input_dir = file.path("export_data", ".extracted", "
   f_sg <- file.path(input_dir, "agg_cif_subgroups.csv")
   if (file.exists(f_sg)) {
     sg <- utils::read.csv(f_sg, stringsAsFactors = FALSE)
-    for (k in intersect(c("age65", "female", "diabetes", "esrd"), unique(sg$subgroup))) {
+    for (k in intersect(c("age65", "age_lt65", "female", "male", "diabetes", "no_diabetes", "esrd", "no_esrd"), unique(sg$subgroup))) {
       parts <- c(parts, sprintf("\"%s\":[%s]", k, paste(to_rows(sg[sg$subgroup == k, , drop = FALSE]), collapse = ",")))
     }
-    message("[dashboard] subgroups included: ", paste(intersect(c("age65", "female", "diabetes", "esrd"), unique(sg$subgroup)), collapse = ", "))
+    message("[dashboard] subgroups included: ", paste(intersect(c("age65", "age_lt65", "female", "male", "diabetes", "no_diabetes", "esrd", "no_esrd"), unique(sg$subgroup)), collapse = ", "))
   } else {
     message("[dashboard] no agg_cif_subgroups.csv in this export; the subgroup selector will show 'not in this export'")
   }
