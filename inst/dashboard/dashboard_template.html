@@ -38,6 +38,8 @@
   th{color:var(--muted);font-weight:700}
   .note{font-size:12px;color:var(--muted);margin-top:14px;line-height:1.45}
   .tbtn{font:inherit;font-size:13px;background:none;border:1px solid #C9CFD9;border-radius:6px;padding:4px 10px;cursor:pointer;color:var(--navy);float:right}
+  .panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:16px;margin-top:6px}
+  .panels h3{font-size:14px;margin:6px 0 2px;color:var(--navy)}
   .kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:6px}
   .kpi{background:var(--tint);border-radius:8px;padding:10px 12px}
   .kpi .v{font-size:26px;font-weight:700;color:var(--navy)}
@@ -54,7 +56,7 @@
   <div class="filters">
     <div><label class="h" for="outcome">Outcome</label><select id="outcome"></select></div>
     <div><label class="h">Estimator</label><div class="seg" id="est"></div></div>
-    <div><label class="h" for="subgroup">Patients</label><select id="subgroup" style="min-width:200px"></select></div>
+    <div><label class="h">Patients (tick several to compare side by side)</label><div class="chk" id="sgchips"></div></div>
     <div><label class="h">Procedure group</label><div class="chk" id="groups"></div></div>
   </div>
   <div class="banner" id="sgnote" style="display:none;background:#EEF2F8;border-color:#C9CFD9;color:#1F2733"></div>
@@ -64,7 +66,7 @@
       <button class="tbtn" id="tblbtn">Show table</button>
       <h2 id="t1">Cumulative incidence over time</h2>
       <div class="sub" id="s1"></div>
-      <div id="chart1"></div>
+      <div class="panels" id="panels1"></div>
       <div class="legend" id="leg1"></div>
       <div id="tbl" style="display:none;margin-top:10px"></div>
     </div>
@@ -72,7 +74,7 @@
   <div class="card" style="margin-top:18px">
     <h2>Where patients are at each horizon</h2>
     <div class="sub" id="s3"></div>
-    <div id="chart3"></div>
+    <div class="panels" id="panels3"></div>
     <div class="legend" id="leg3"></div>
   </div>
   <div class="note">
@@ -94,9 +96,9 @@ const EST = {ipcw:{n:"Study method (IPCW)",c:"#00316B"},cohort:{n:"Simple count 
 const HZ_LONG = [30,90,365,1095,1825], HZ_SHORT = [7,14,30,60,90], SHORT_OUT = [11,12,13,14,15,16], HZ_FULL = [7,14,30,60,90,365,1095,1825];   // complications: 7/14/30/60/90 d; readmission: short windows plus 1/3/5 y
 const HL = {7:"7 d",14:"14 d",30:"30 d",60:"60 d",90:"90 d",365:"1 y",1095:"3 y",1825:"5 y"};
 let HZ = HZ_LONG;
-const S = {outcome:17, est:"ipcw", groups:new Set([2,3,4]), cmpGroup:1, sg:"all"};
+const S = {outcome:17, est:"ipcw", groups:new Set([2,3,4]), cmpGroup:1, sgs:new Set(["all"])};
 const idx = {}; Object.entries(ALL).forEach(([sg,rows])=>rows.forEach(r=>{idx[sg+"|"+r.slice(0,4).join("|")]=r;}));
-const get=(g,o,h,e,sg)=>idx[[sg||S.sg,g,o,h,e].join("|")];
+const get=(g,o,h,e,sg)=>idx[[sg,g,o,h,e].join("|")];
 const fmt=v=>v==null?"<5 events":v.toFixed(1)+"%";
 const tip=document.getElementById("tip");
 function showTip(ev,html){tip.innerHTML=html;tip.style.display="block";const x=Math.min(ev.clientX+14,innerWidth-260);tip.style.left=x+"px";tip.style.top=(ev.clientY+14)+"px";}
@@ -109,9 +111,10 @@ const sel=document.getElementById("outcome");
 [["Long-term outcomes",[10,17,18,19,22,23,21]],["Short-term outcomes",[20,11,12,13,14,15,16]]].forEach(([lab,ids])=>{
   const og=document.createElement("optgroup");og.label=lab;ids.forEach(i=>{const o=document.createElement("option");o.value=i;o.textContent=OUT[i];og.appendChild(o);});sel.appendChild(og);});
 sel.value=S.outcome; sel.onchange=()=>{S.outcome=+sel.value;render();};
-const sgs=document.getElementById("subgroup");
-Object.entries(SGL).forEach(([k,v])=>{const o=document.createElement("option");o.value=k;o.textContent=v+(ALL[k]?"":" (not in this export)");o.disabled=!ALL[k];sgs.appendChild(o);});
-sgs.value="all"; sgs.onchange=()=>{S.sg=sgs.value;render();};
+const sgc=document.getElementById("sgchips");
+Object.entries(SGL).forEach(([k,v])=>{const l=document.createElement("label");const c=document.createElement("input");c.type="checkbox";c.checked=S.sgs.has(k);c.disabled=!ALL[k];
+  c.onchange=()=>{if(c.checked)S.sgs.add(k);else S.sgs.delete(k);if(!S.sgs.size){S.sgs.add("all");sgc.querySelector('input').checked=true;}render();};
+  l.appendChild(c);l.append(" "+v+(ALL[k]?"":" (not in this export)"));sgc.appendChild(l);});
 const est=document.getElementById("est");
 Object.entries(EST).forEach(([k,v])=>{const b=document.createElement("button");b.textContent=v.n;b.dataset.k=k;b.onclick=()=>{S.est=k;render();};est.appendChild(b);});
 const gw=document.getElementById("groups");
@@ -126,7 +129,7 @@ function lineChart(host,series,opts){
   const RH=opts.risk?(28+series.length*20):0;   // "patients at risk" table under the x axis
   const svg=el("svg",{width:W,height:H+RH,viewBox:`0 0 ${W} ${H+RH}`},host);
   const vals=series.flatMap(s=>s.pts.flatMap(p=>[p.u??p.v,p.v]).filter(v=>v!=null));
-  let ymax=Math.max(10,...vals);ymax=Math.ceil(ymax/10)*10;
+  let ymax=Math.max(10,...vals);ymax=Math.ceil(ymax/10)*10;if(opts.ymax)ymax=opts.ymax;
   const x=i=>m.l+i*(W-m.l-m.r)/(HZ.length-1), y=v=>H-m.b-(v/ymax)*(H-m.t-m.b);
   const step=ymax<=20?5:ymax<=50?10:20;
   for(let v=0;v<=ymax;v+=step){el("line",{x1:m.l,x2:W-m.r,y1:y(v),y2:y(v),stroke:"#E3E7ED","stroke-width":1},svg);
@@ -165,31 +168,42 @@ function render(){
   document.querySelectorAll("#est button").forEach(b=>b.classList.toggle("on",b.dataset.k===S.est));
   const o=S.outcome, name=OUT[o];
   HZ = o===20 ? HZ_FULL : SHORT_OUT.includes(o) ? HZ_SHORT : HZ_LONG;   // short-term outcomes get the short windows
-  // chart 1
+  const sgList=Object.keys(SGL).filter(k=>S.sgs.has(k)&&ALL[k]);
+  const multi=sgList.length>1;
+  // chart 1: one panel per selected subgroup, shared y-axis so panels are comparable
   const groups=[...S.groups].sort();
-  const ser=groups.map(g=>({n:GRP[g].n,c:GRP[g].c,d:GRP[g].d,pts:HZ.map(h=>{const r=get(g,o,h,S.est);return r?{v:r[6],l:r[7],u:r[8],N:r[4]}:{v:null};})}));
-  document.getElementById("t1").textContent=name+": cumulative incidence"+(S.sg==="all"?"":" · "+SGL[S.sg]);
+  const mkSer=sg=>groups.map(g=>({n:GRP[g].n,c:GRP[g].c,d:GRP[g].d,pts:HZ.map(h=>{const r=get(g,o,h,S.est,sg);return r?{v:r[6],l:r[7],u:r[8],N:r[4]}:{v:null};})}));
+  const allSer=sgList.map(sg=>({sg,ser:mkSer(sg)}));
+  const gmax=Math.max(10,...allSer.flatMap(a=>a.ser.flatMap(s=>s.pts.flatMap(p=>[p.u??p.v,p.v]).filter(v=>v!=null))));
+  const ymax=Math.ceil(gmax/10)*10;
+  document.getElementById("t1").textContent=name+": cumulative incidence"+(multi?" by patient group":(sgList[0]==="all"?"":" · "+SGL[sgList[0]]));
   const note=document.getElementById("sgnote");
-  if(S.sg==="all"){note.style.display="none";}else{note.style.display="block";note.textContent="Showing "+SGP[S.sg]+" only. Weights come from the whole population; cells are suppressed when the subgroup or its complement has fewer than 5 events.";}
+  const only=sgList.filter(k=>k!=="all");
+  if(!only.length){note.style.display="none";}else{note.style.display="block";note.textContent="Showing "+only.map(k=>SGP[k]).join(", ")+(sgList.includes("all")?" next to all patients":"")+". Weights come from the whole population; cells are suppressed when a subgroup or its complement has fewer than 5 events. Panels share one y-axis.";}
   document.getElementById("s1").textContent=EST[S.est].n+(S.est==="cohort"?" · hover for values":" · shaded band = 95% bootstrap CI · hover for values")+" · patients at risk differ by group and horizon";
-  lineChart(document.getElementById("chart1"),ser,{band:S.est!=="cohort",endLabels:true,h:320,risk:true});
-  legend(document.getElementById("leg1"),ser);
+  const p1=document.getElementById("panels1");p1.innerHTML="";
+  allSer.forEach(({sg,ser})=>{const box=document.createElement("div");if(multi){const h3=document.createElement("h3");h3.textContent=SGL[sg];box.appendChild(h3);}
+    const host=document.createElement("div");box.appendChild(host);p1.appendChild(box);
+    lineChart(host,ser,{band:S.est!=="cohort",endLabels:true,h:multi?300:320,risk:true,ymax});});
+  legend(document.getElementById("leg1"),allSer[0].ser);
   // table
-  let t=`<table><tr><th>Group</th>${HZ.map(h=>`<th>${HL[h]}</th>`).join("")}</tr>`;
-  ser.forEach(s=>{t+=`<tr><td>${s.n}</td>${s.pts.map(p=>`<td>${fmt(p.v)}${p.N?`<br><span style="color:#5B6575">N=${p.N.toLocaleString()}</span>`:""}</td>`).join("")}</tr>`;});
-  document.getElementById("tbl").innerHTML=t+"</table>";
+  let t="";
+  allSer.forEach(({sg,ser})=>{t+=(multi?`<div style="font-weight:700;margin:10px 0 2px;color:#00316B">${SGL[sg]}</div>`:"")+`<table><tr><th>Group</th>${HZ.map(h=>`<th>${HL[h]}</th>`).join("")}</tr>`;
+    ser.forEach(s=>{t+=`<tr><td>${s.n}</td>${s.pts.map(p=>`<td>${fmt(p.v)}${p.N?`<br><span style="color:#5B6575">N=${p.N.toLocaleString()}</span>`:""}</td>`).join("")}</tr>`;});t+="</table>";});
+  document.getElementById("tbl").innerHTML=t;
   // chart 3: stacked bars per group at each horizon
-  const host=document.getElementById("chart3");host.innerHTML="";
-  const W=host.clientWidth||1200,rowH=26,gap=6;
-  const rows=[];groups.forEach(g=>HZ.forEach(h=>rows.push({g,h,r:get(g,o,h,S.est)})));
-  const H=rows.length*(rowH+gap)+groups.length*14+10,m={l:150,r:110};
+  const colD="#8A94A6", colN="#E3E7ED";
+  const p3=document.getElementById("panels3");p3.innerHTML="";
+  sgList.forEach(sg=>{const box=document.createElement("div");if(multi){const h3=document.createElement("h3");h3.textContent=SGL[sg];box.appendChild(h3);}const host=document.createElement("div");box.appendChild(host);p3.appendChild(box);
+  const W=Math.max(host.clientWidth||0,360)||1200,rowH=26,gap=6;
+  const rows=[];groups.forEach(g=>HZ.forEach(h=>rows.push({g,h,r:get(g,o,h,S.est,sg)})));
+  const H=rows.length*(rowH+gap)+groups.length*14+10,m={l:multi?60:150,r:multi?70:110};
   const svg=el("svg",{width:W,height:H},host);let yy=4;
-  const colO=GRP[3].c, colD="#8A94A6", colN="#E3E7ED";
   groups.forEach(g=>{const t=el("text",{x:0,y:yy+12,"font-size":13,"font-weight":700,fill:GRP[g].c==="#5B6575"?"#1F2733":GRP[g].c},svg);t.textContent=GRP[g].n;yy+=14;
-    HZ.forEach(h=>{const r=get(g,o,h,S.est);const lab=el("text",{x:m.l-10,y:yy+rowH/2+4,"text-anchor":"end","font-size":12,fill:"#5B6575"},svg);lab.textContent=HL[h];
+    HZ.forEach(h=>{const r=get(g,o,h,S.est,sg);const lab=el("text",{x:m.l-10,y:yy+rowH/2+4,"text-anchor":"end","font-size":12,fill:"#5B6575"},svg);lab.textContent=HL[h];
       const w=W-m.l-m.r;let x0=m.l;
-      if(r){const nt=el("text",{x:W-m.r+12,y:yy+rowH/2+4,"font-size":12,fill:"#5B6575"},svg);nt.textContent="N = "+r[4].toLocaleString();}
-      if(!r||r[6]==null){const tt=el("text",{x:m.l+4,y:yy+rowH/2+4,"font-size":12,fill:"#5B6575"},svg);tt.textContent="suppressed (<5 events)";yy+=rowH+gap;return;}
+      if(r){const nt=el("text",{x:W-m.r+12,y:yy+rowH/2+4,"font-size":12,fill:"#5B6575"},svg);nt.textContent=(multi?"N=":"N = ")+r[4].toLocaleString();}
+      if(!r||r[6]==null){const tt=el("text",{x:m.l+4,y:yy+rowH/2+4,"font-size":12,fill:"#5B6575"},svg);tt.textContent=multi?"<5 events":"suppressed (<5 events)";yy+=rowH+gap;return;}
       const pO=r[6],pD=r[9]??0,pN=Math.max(0,100-pO-pD);
       [[pO,"#00316B","with "+name.toLowerCase()],[pD,colD,"died without it"],[pN,colN,"alive, without it"]].forEach(([p,c,lb],k)=>{
         const ww=w*p/100;if(ww<=0)return;const rc=el("rect",{x:x0+1,y:yy,width:Math.max(0,ww-2),height:rowH,rx:3,fill:c},svg);
@@ -199,6 +213,7 @@ function render(){
         x0+=ww;});
       yy+=rowH+gap;});
     yy+=6;});
+  });
   document.getElementById("s3").textContent=EST[S.est].n+" · each bar sums to 100% of patients at risk";
   document.getElementById("leg3").innerHTML=`<span><span class="sw" style="background:#00316B"></span>Had the outcome</span><span><span class="sw" style="background:${colD}"></span>Died without it (competing event)</span><span><span class="sw" style="background:${colN};border:1px solid #C9CFD9"></span>Alive without it</span>`;
 }
