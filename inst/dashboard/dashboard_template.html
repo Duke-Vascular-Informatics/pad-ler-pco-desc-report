@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Outcomes After Revascularization for CLTI — Duke OMOP Explorer</title>
+<title>__PAGE_TITLE__</title>
 <style>
   :root{--navy:#00316B;--teal:#1A7F86;--amber:#D98A1C;--gray:#8A94A6;--ink:#1F2733;--muted:#5B6575;--line:#E3E7ED;--tint:#EEF2F8;--surface:#FFFFFF;}
   *{box-sizing:border-box}
@@ -47,11 +47,13 @@
   .kpi .v{font-size:26px;font-weight:700;color:var(--navy)}
   .kpi .l{font-size:12px;color:var(--muted)}
   .banner{background:#FFF4E0;border:1px solid #F0D3A1;color:#6B4A10;border-radius:8px;padding:8px 12px;font-size:13px;margin-top:12px}
+  .banner.synth{background:#FDECEC;border:2px solid #C0392B;color:#7A1F16;font-size:15px;font-weight:700}
+  header .tag{display:inline-block;background:#C0392B;color:#fff;font-size:13px;font-weight:700;border-radius:4px;padding:2px 8px;margin-left:10px;vertical-align:middle}
 </style>
 </head>
 <body>
 <header>
-  <h1>Outcomes after first revascularization for CLTI</h1>
+  <h1>Outcomes after first revascularization for CLTI__HEADER_TAG__</h1>
   <p>__SUBTITLE__</p>
 </header>
 <main>
@@ -62,7 +64,7 @@
     <div><label class="h">Procedure group</label><div class="chk" id="groups"></div></div>
   </div>
   <div class="banner" id="sgnote" style="display:none;background:#EEF2F8;border-color:#C9CFD9;color:#1F2733"></div>
-  <div class="banner">Preliminary: outcomes are coded events (phenotype version P0, not yet chart-validated). Group differences are unadjusted and reflect case mix.</div>
+  <div class="banner__BANNER_CLASS__">__BANNER__</div>
   <div class="grid">
     <div class="card">
       <button class="tbtn" id="tblbtn">Show table</button>
@@ -80,11 +82,11 @@
     <div class="legend" id="leg3"></div>
   </div>
   <div class="note">
-    <b>Methods.</b> Study method (IPCW) = cumulative incidence with death as a competing event and inverse-probability-of-censoring weights for loss to follow-up (primary). A death recorded within 6 months after a patient's last follow-up counts as a death, not as loss to follow-up.
+    <b>Methods.</b> Study method (IPCW) = cumulative incidence with death as a competing event (for repeat revascularization, major amputation is a second competing event: it removes the limb from risk) and inverse-probability-of-censoring weights for loss to follow-up (primary). A death recorded within 6 months after a patient's last follow-up counts as a death, not as loss to follow-up.
     Simple count (complete-case) = patients with at least that much follow-up or who died, events ÷ patients (the shortcut a simple local query takes).
     An unweighted competing-risk (Aalen-Johansen) sensitivity analysis gave nearly identical results; it is in the study report, not shown here.
     Patients at risk (N) are shown under each chart and beside each bar: percentages from groups of very different size are not equally certain. Each horizon uses patients indexed early enough to be observable to it, so N falls with the horizon. New-onset outcomes exclude patients with a prior occurrence, so N differs by outcome.
-    Perioperative complications are shown at 7, 14, 30, 60 and 90 days, readmission at 7 days to 5 years, and the other outcomes at 30 days to 5 years. Cells with fewer than 5 events are suppressed. Mortality assumes complete death capture to 2026-09-30 and is not weighted.
+    Perioperative complications are shown at 7, 14, 30, 60 and 90 days, readmission at 7 days to 5 years, and the other outcomes at 30 days to 5 years. Cells with fewer than 5 events are suppressed. Mortality assumes complete death capture to __DEATH_COVERAGE__ and is not weighted.
   </div>
 </main>
 <div class="tip" id="tip"></div>
@@ -195,7 +197,7 @@ function render(){
     ser.forEach(s=>{t+=`<tr><td>${s.n}</td>${s.pts.map(p=>`<td>${fmt(p.v)}${p.N?`<br><span style="color:#5B6575">N=${p.N.toLocaleString()}</span>`:""}</td>`).join("")}</tr>`;});t+="</table>";});
   document.getElementById("tbl").innerHTML=t;
   // chart 3: stacked bars per group at each horizon
-  const colD="#8A94A6", colN="#E3E7ED";
+  const colD="#8A94A6", colN="#E3E7ED", colA="#D9822B";
   const p3=document.getElementById("panels3");p3.innerHTML="";
   const hosts3=sgList.map(sg=>{const box=document.createElement("div");if(multi){const h3=document.createElement("h3");h3.textContent=SGL[sg];box.appendChild(h3);}const host=document.createElement("div");box.appendChild(host);p3.appendChild(box);return host;});
   sgList.forEach((sg,si)=>{const host=hosts3[si];
@@ -207,19 +209,19 @@ function render(){
     HZ.forEach(h=>{const r=get(g,o,h,S.est,sg);const lab=el("text",{x:m.l-10,y:yy+rowH/2+4,"text-anchor":"end","font-size":12,fill:"#5B6575"},svg);lab.textContent=HL[h];
       const w=W-m.l-m.r;let x0=m.l;
       if(r){const nt=el("text",{x:W-m.r+12,y:yy+rowH/2+4,"font-size":12,fill:"#5B6575"},svg);nt.textContent=(multi?"N=":"N = ")+nfmt(r[4]);}
-      if(!r||r[6]==null){const tt=el("text",{x:m.l+4,y:yy+rowH/2+4,"font-size":12,fill:"#5B6575"},svg);tt.textContent=multi?"<5 events":"suppressed (<5 events)";yy+=rowH+gap;return;}
-      const pO=r[6],pD=r[9]??0,pN=Math.max(0,100-pO-pD);
-      [[pO,"#00316B","with "+name.toLowerCase()],[pD,colD,"died without it"],[pN,colN,"alive, without it"]].forEach(([p,c,lb],k)=>{
+      if(!r||r[6]==null||(o===19&&r[10]==null)){const tt=el("text",{x:m.l+4,y:yy+rowH/2+4,"font-size":12,fill:"#5B6575"},svg);tt.textContent=multi?"<5 events":"suppressed (<5 events)";yy+=rowH+gap;return;}
+      const AMPC=o===19,pO=r[6],pD=r[9]??0,pA=r[10]??0,pN=Math.max(0,100-pO-pD-pA);   // repeat LER: major amputation is a 2nd competing event
+      [[pO,"#00316B","with "+name.toLowerCase()],...(AMPC?[[pA,colA,"major amputation without it"]]:[]),[pD,colD,"died without it"],[pN,colN,"alive, without it"]].forEach(([p,c,lb],k,arr)=>{
         const ww=w*p/100;if(ww<=0)return;const rc=el("rect",{x:x0+1,y:yy,width:Math.max(0,ww-2),height:rowH,rx:3,fill:c},svg);
         rc.addEventListener("mousemove",ev=>showTip(ev,`<b>${GRP[g].n}, ${HL[h]}</b><div class="r">${lb}: <b style="color:#1F2733">${p.toFixed(1)}%</b></div><div class="r" style="color:#5B6575">N=${nfmt(r[4])}</div>`));
         rc.addEventListener("mouseleave",hideTip);
-        if(ww>44){const tx=el("text",{x:x0+ww/2,y:yy+rowH/2+4,"text-anchor":"middle","font-size":12,"font-weight":700,fill:k===2?"#1F2733":"#fff"},svg);tx.textContent=p.toFixed(0)+"%";}
+        if(ww>44){const tx=el("text",{x:x0+ww/2,y:yy+rowH/2+4,"text-anchor":"middle","font-size":12,"font-weight":700,fill:k===arr.length-1?"#1F2733":"#fff"},svg);tx.textContent=p.toFixed(0)+"%";}
         x0+=ww;});
       yy+=rowH+gap;});
     yy+=6;});
   });
   document.getElementById("s3").textContent=EST[S.est].n+" · each bar sums to 100% of patients at risk";
-  document.getElementById("leg3").innerHTML=`<span><span class="sw" style="background:#00316B"></span>Had the outcome</span><span><span class="sw" style="background:${colD}"></span>Died without it (competing event)</span><span><span class="sw" style="background:${colN};border:1px solid #C9CFD9"></span>Alive without it</span>`;
+  document.getElementById("leg3").innerHTML=`<span><span class="sw" style="background:#00316B"></span>Had the outcome</span>${o===19?`<span><span class="sw" style="background:${colA}"></span>Major amputation without it (competing event)</span>`:""}<span><span class="sw" style="background:${colD}"></span>Died without it (competing event)</span><span><span class="sw" style="background:${colN};border:1px solid #C9CFD9"></span>Alive without it</span>`;
 }
 window.addEventListener("resize",render);
 render();
