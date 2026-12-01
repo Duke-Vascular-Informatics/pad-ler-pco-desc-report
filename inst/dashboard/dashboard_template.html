@@ -39,6 +39,8 @@
   .note{font-size:12px;color:var(--muted);margin-top:14px;line-height:1.45}
   .tbtn{font:inherit;font-size:13px;background:none;border:1px solid #C9CFD9;border-radius:6px;padding:4px 10px;cursor:pointer;color:var(--navy);float:right}
   .panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:16px;margin-top:6px}
+  .panels>div{min-width:0}
+  .panels svg{max-width:100%;height:auto}
   .panels h3{font-size:14px;margin:6px 0 2px;color:var(--navy)}
   .kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:6px}
   .kpi{background:var(--tint);border-radius:8px;padding:10px 12px}
@@ -182,9 +184,10 @@ function render(){
   if(S.cmp==="all"){note.style.display="none";}else{note.style.display="block";note.textContent="Comparing "+sgList.map(k=>SGP[k]).join(" with ")+". Weights come from the whole population (no separate model per group); a cell is suppressed when either group has fewer than 5 events. Both panels use the same y-axis. Groups are unadjusted for each other (for example, age differs by diabetes status).";}
   document.getElementById("s1").textContent=EST[S.est].n+(S.est==="cohort"?" · hover for values":" · shaded band = 95% bootstrap CI · hover for values")+" · patients at risk differ by group and horizon";
   const p1=document.getElementById("panels1");p1.innerHTML="";
-  allSer.forEach(({sg,ser})=>{const box=document.createElement("div");if(multi){const h3=document.createElement("h3");h3.textContent=SGL[sg];box.appendChild(h3);}
-    const host=document.createElement("div");box.appendChild(host);p1.appendChild(box);
-    lineChart(host,ser,{band:S.est!=="cohort",endLabels:true,h:multi?300:320,risk:true,ymax});});
+  // create every panel BEFORE drawing, so each chart is sized to its final grid column (drawing the first alone made it full width)
+  const hosts1=allSer.map(({sg})=>{const box=document.createElement("div");if(multi){const h3=document.createElement("h3");h3.textContent=SGL[sg];box.appendChild(h3);}
+    const host=document.createElement("div");box.appendChild(host);p1.appendChild(box);return host;});
+  allSer.forEach(({ser},i)=>lineChart(hosts1[i],ser,{band:S.est!=="cohort",endLabels:true,h:multi?300:320,risk:true,ymax}));
   legend(document.getElementById("leg1"),allSer[0].ser);
   // table
   let t="";
@@ -194,7 +197,8 @@ function render(){
   // chart 3: stacked bars per group at each horizon
   const colD="#8A94A6", colN="#E3E7ED";
   const p3=document.getElementById("panels3");p3.innerHTML="";
-  sgList.forEach(sg=>{const box=document.createElement("div");if(multi){const h3=document.createElement("h3");h3.textContent=SGL[sg];box.appendChild(h3);}const host=document.createElement("div");box.appendChild(host);p3.appendChild(box);
+  const hosts3=sgList.map(sg=>{const box=document.createElement("div");if(multi){const h3=document.createElement("h3");h3.textContent=SGL[sg];box.appendChild(h3);}const host=document.createElement("div");box.appendChild(host);p3.appendChild(box);return host;});
+  sgList.forEach((sg,si)=>{const host=hosts3[si];
   const W=Math.max(host.clientWidth||0,360)||1200,rowH=26,gap=6;
   const rows=[];groups.forEach(g=>HZ.forEach(h=>rows.push({g,h,r:get(g,o,h,S.est,sg)})));
   const H=rows.length*(rowH+gap)+groups.length*14+10,m={l:multi?60:150,r:multi?70:110};
