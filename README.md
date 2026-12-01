@@ -23,6 +23,26 @@ Data source resolution and the synthetic-data banner are described at the top of
 Table 1 (baseline characteristics by LER type), Table 2 + S1/S2 (30/90/365-day outcomes by LER
 type), Limitations. See `CLAUDE.md` for scope and what is deliberately deferred.
 
+## Interactive dashboard
+
+One self-contained HTML page (opens offline in any browser): pick an outcome, compare open, endovascular and hybrid
+over time with 95% bootstrap intervals, switch between the study method (IPCW) and a simple complete-case count, compare
+patient subgroups side by side, and see at each horizon who had the outcome, died without it, or is alive without it.
+
+```bash
+# real results (gitignored): newest export in prcc_data/ or export_data/ -> reports/dashboard/pco_outcomes_dashboard.html
+Rscript UpdateDashboard.R
+
+# public demo (tracked): the synthetic run of ../pad-ler-pco-desc -> docs/demo/pco_outcomes_dashboard_synthetic.html
+Rscript BuildSyntheticDashboard.R
+```
+
+**Demo:** [`docs/demo/pco_outcomes_dashboard_synthetic.html`](docs/demo/pco_outcomes_dashboard_synthetic.html)
+(download and open it in a browser). Every number in the demo comes from simulated Synthea patients and is labelled
+SYNTHETIC on the page; it shows how the tool and the methods work, not real outcomes. `BuildSyntheticDashboard.R` refuses
+any input whose `_report_config.yaml` does not name a synthetic CDM, so real results cannot be written to the tracked
+`docs/` folder. Real Duke results stay out of this repository until the study is published.
+
 ## Setup
 Same as the template: create `renv/library/<platform>/` first, then `renv::restore()` and verify
 `.libPaths()[1]`. See the template README below for the full rationale.
