@@ -19,7 +19,9 @@
   .seg button{font:inherit;font-size:14px;border:0;background:#fff;padding:7px 12px;cursor:pointer;color:var(--ink)}
   .seg button+button{border-left:1px solid #C9CFD9}
   .seg button.on{background:var(--navy);color:#fff}
-  .chk{display:flex;gap:12px;font-size:14px}
+  .chk{display:flex;flex-wrap:wrap;gap:12px;font-size:14px}
+  /* phones (e.g. a QR-code demo): let filters wrap and shrink instead of overflowing the screen */
+  @media (max-width:640px){main{padding:12px 10px 30px}header{padding:14px 16px}select{min-width:0 !important;width:100%;max-width:100%}.filters>div{width:100%}.grid,.panels{grid-template-columns:minmax(0,1fr) !important}.card{min-width:0}.kpis{grid-template-columns:1fr}}
   .chk label{display:flex;align-items:center;gap:6px;cursor:pointer}
   .sw{display:inline-block;width:12px;height:12px;border-radius:3px}
   .grid{display:grid;grid-template-columns:1fr;gap:18px;margin-top:18px}
@@ -90,6 +92,7 @@
   </div>
 </main>
 <div class="tip" id="tip"></div>
+<footer style="text-align:center;font-size:12px;color:var(--muted);padding:20px 0 28px">Made with <a href="https://github.com/Duke-Vascular-Informatics/charon" target="_blank" rel="noopener" style="color:var(--teal);font-weight:700">Charon</a></footer>
 <script>
 const ALL = __DATA__;
 const SGL = {all:"All patients",age_lt65:"Under 65",age65:"65 or older",male:"Male",female:"Female",no_diabetes:"No diabetes",diabetes:"Diabetes",no_esrd:"No dialysis-dependent ESRD",esrd:"Dialysis-dependent ESRD"};
