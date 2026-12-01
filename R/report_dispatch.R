@@ -129,6 +129,9 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
   # Mortality follow-up (study-team decision 2026-11-20): complete death capture is ASSUMED up to a data-driven coverage date, and the
   # death cohorts of the cohort-based comparison are rebuilt from the death table (hand-authored SQL). Both are recorded in the export.
   mort_cov <- use_cif && !is.null(cif_set) && any(cif_set$setting == "mortality_follow_up" & cif_set$value == "coverage_date")
+  grace_d <- suppressWarnings(as.integer(sub(" .*", "", if (!is.null(cif_set)) cif_set$value[cif_set$setting == "death_grace_days"][1] else NA)))
+  grace_txt  <- if (!is.na(grace_d) && grace_d > 0) paste0(", or a death recorded within ", grace_d, " days (", round(grace_d / 30.4), " months) after the observation period ended")  else ""
+  grace_txt2 <- if (!is.na(grace_d) && grace_d > 0) paste0("; a death recorded within ", grace_d, " days after observation ended is counted as an observed competing death (died without the outcome), assuming no unrecorded outcome in that interval, while a later death leaves the patient censored") else "; a death recorded after observation ended is not used for them"
   death_cov_date <- if (mort_cov) cif_set$value[cif_set$setting == "death_coverage_date"][1] else NA_character_
   # CLTI restriction (2026-11-19): present when the all-LER cohort carries a "CLTI: ..." inclusion rule.
   clti <- !is.null(inclusion_tbl) && any(inclusion_tbl$cohort_definition_id == TARGET_IDS[1] & grepl("^CLTI", inclusion_tbl$name))
@@ -244,14 +247,14 @@ generate_report <- function(output_dir, model_dirs, report_inputs_dir, config) {
     doc <- add_doc_paragraph(doc, paste0(
       "Primary analysis. For each outcome and horizon (30 days, 1, 3 and 5 years) we estimated cumulative incidence in a population of patients indexed early enough to be observable to that horizon (an administrative restriction that does not depend on the outcome). ",
       "Death was handled as a competing event: for every outcome we report the cumulative proportion with the outcome, the proportion who died without it, and the remainder who were alive and outcome-free; ",
-      "for all-cause mortality the outcome is death. Loss to follow-up (end of the observation period before the horizon in a patient with no recorded death) was handled with inverse-probability-of-censoring weights: ",
+      "for all-cause mortality the outcome is death. Loss to follow-up (end of the observation period before the horizon in a patient with no recorded death", grace_txt, ") was handled with inverse-probability-of-censoring weights: ",
       "a Cox model of the hazard of being lost, using age, sex, race, index year, procedure type, prior observation, and recent utilization (visits and distinct diagnoses in the year before the index procedure), ",
       "gave each patient with a fully observed status a weight equal to the inverse of the probability of remaining observed to their event time or the horizon (weights truncated at the 99th percentile). ",
       "Estimates are the weighted cumulative proportions; 95% confidence intervals are percentile bootstrap intervals (", bs, " resamples of patients, censoring models refitted each time). ",
       "The same estimator without covariates (Aalen-Johansen) and the cohort-based analysis (patients with at least that much follow-up, or who died, analyzed as a complete-case cohort) are reported for comparison. ",
       if (mort_cov) paste0("All-cause mortality is followed differently from the other outcomes: we ASSUMED that death capture is complete up to a coverage date, ", death_cov_date,
         ", which is the latest death recorded among the study patients (a data-driven choice: cohort deaths per quarter were steady up to that date, with no fall-off). Every patient is followed for death to that date, so for mortality there is no censoring at the end of the observation period and no weighting; deaths are taken from the death table, which is not limited to observation periods (about half of first-year deaths are recorded after the last observation period ends). ",
-        "The other outcomes are censored at the end of the observation period, because their events are only recorded during observation; a death recorded after observation ended is not used for them.")
+        "The other outcomes are censored at the end of the observation period, because their events are only recorded during observation", grace_txt2, ".")
       else "A death recorded after the end of the observation period counts for the mortality outcome (the death table is not limited to the observation period) but not for the other outcomes, whose status after the observation period is unknown."))
   }
   doc <- add_doc_paragraph(doc, sprintf(paste(
