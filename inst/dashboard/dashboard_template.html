@@ -84,11 +84,8 @@
     <div class="legend" id="leg3"></div>
   </div>
   <div class="note">
-    <b>Methods.</b> Study method (IPCW) = cumulative incidence with death as a competing event (for repeat revascularization, major amputation is a second competing event: it removes the limb from risk) and inverse-probability-of-censoring weights for loss to follow-up (primary). A death recorded within 6 months after a patient's last follow-up counts as a death, not as loss to follow-up.
-    Simple count (complete-case) = patients with at least that much follow-up or who died, events ÷ patients (the shortcut a simple local query takes).
-    An unweighted competing-risk (Aalen-Johansen) sensitivity analysis gave nearly identical results; it is in the study report, not shown here.
-    Patients at risk (N) are shown under each chart and beside each bar: percentages from groups of very different size are not equally certain. Each horizon uses patients indexed early enough to be observable to it, so N falls with the horizon. New-onset outcomes exclude patients with a prior occurrence, so N differs by outcome.
-    Perioperative complications are shown at 7, 14, 30, 60 and 90 days, readmission at 7 days to 5 years, and the other outcomes at 30 days to 5 years. Cells with fewer than 5 events are suppressed. Mortality assumes complete death capture to __DEATH_COVERAGE__ and is not weighted.
+    <b>About these numbers.</b> Each chart shows the share of patients who had an outcome by a given time after their first leg revascularization (LER, lower-extremity revascularization). Some patients leave the data before the time shown (loss to follow-up), and some die first; death, and for repeat revascularization also major amputation, are <i>competing events</i> because they end the chance of the outcome. A death recorded within 6 months after a patient's last follow-up counts as a death, not as loss to follow-up.
+    <b>IPCW</b> (inverse-probability-of-censoring weighting, the study method) gives extra weight to patients who resemble those lost, so the results still represent everyone. <b>Simple count</b> divides events by the patients with enough follow-up and ignores who was lost. <b>N</b> is the number of patients at risk, which falls at later times and differs by outcome; cells with fewer than 5 events are hidden. Mortality is not weighted and assumes complete death capture to __DEATH_COVERAGE__.
   </div>
 </main>
 <div class="tip" id="tip"></div>
