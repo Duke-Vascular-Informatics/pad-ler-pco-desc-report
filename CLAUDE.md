@@ -30,7 +30,7 @@ Shared baseline (applies first):
   not a curated clinical list. Curate before manuscript use.
 - Never present a render from the synthetic CDM as a result; `GenerateReport.R` prints a
   synthetic banner and the .docx carries one.
-- IRB: Pro00119168. Repo is private.
+- IRB: Pro00119168. Repo is **public**: only code, the synthetic demo dashboard and documentation are committed; the real-data dashboard and report stay local. Never commit patient-level data or real PRCC result artifacts (`export_data/`, `prcc_data/`, `output/`, `reports/` stay gitignored); real-data dashboards and reports are not published.
 
 ### Version Control Routing
 
