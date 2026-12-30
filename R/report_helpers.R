@@ -369,8 +369,7 @@ build_cdm_source_table <- function(meta, covariate_ref, period = NULL, prior_day
               "concept, concept_ancestor (descendant expansion), concept_relationship and concept_synonym (cohort diagnostics only)",
               paste("Outcome concept sets use only the OMOP domains of their anchor concepts. Left out on purpose: 3 HCPCS prosthesis",
                     "device codes under major amputation (supplies, not amputation procedures); 5 neurological gait-disorder condition",
-                    "concepts under impaired ambulation (gait apraxia, astasia-abasia and similar); 1 observation concept under SSI",
-                    "(surgical incision wound of skin, not an infection).")),
+                    "concepts under impaired ambulation (gait apraxia, astasia-abasia and similar).")),
     stringsAsFactors = FALSE)
 }
 
